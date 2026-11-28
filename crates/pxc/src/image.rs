@@ -34,7 +34,8 @@ fn mark_rgb(x: u32, row: u32) -> [u8; 3] {
 }
 
 /// Writes a cartridge PNG around an encoded payload.
-pub fn write_png(payload: &[u8], cover: &Cover) -> Result<Vec<u8>> {
+/// `title` is an optional 640x32 RGB title row; without it the row is a plain band.
+pub fn write_png(payload: &[u8], cover: &Cover, title: Option<&[u8]>) -> Result<Vec<u8>> {
     if payload.len() > MAX_PAYLOAD {
         return fail(
             "payload.size",
@@ -61,12 +62,18 @@ pub fn write_png(payload: &[u8], cover: &Cover) -> Result<Vec<u8>> {
             img[..px.len()].copy_from_slice(px);
         }
     }
-    fill(
-        &mut img,
-        COVER_HEIGHT,
-        COVER_HEIGHT + TITLE_HEIGHT,
-        TITLE_RGB,
-    );
+    match title {
+        Some(row) if row.len() == stride * TITLE_HEIGHT as usize => {
+            img[COVER_HEIGHT as usize * stride..][..row.len()].copy_from_slice(row);
+        }
+        Some(_) => return fail("title.size", "the title row must be 640x32 RGB"),
+        None => fill(
+            &mut img,
+            COVER_HEIGHT,
+            COVER_HEIGHT + TITLE_HEIGHT,
+            TITLE_RGB,
+        ),
+    }
     fill(&mut img, DATA_TOP - BORDER_HEIGHT, DATA_TOP, BORDER_RGB);
     fill(&mut img, DATA_TOP + rows, height, BORDER_RGB);
 
@@ -241,4 +248,46 @@ pub fn read_pixels(file: &[u8]) -> Result<Vec<u8>> {
     }
     payload.truncate(len);
     Ok(payload)
+}
+
+/// The 640x640 RGB cover pixels, for checking a cover against its program.
+pub fn read_cover(file: &[u8]) -> Result<Vec<u8>> {
+    if file.len() > MAX_PNG_FILE {
+        return fail(
+            "png.size",
+            format!("file is larger than {MAX_PNG_FILE} bytes"),
+        );
+    }
+    let max_height = height_for_rows(MAX_ROWS);
+    let mut decoder = png::Decoder::new_with_limits(
+        Cursor::new(file),
+        png::Limits {
+            bytes: (WIDTH * max_height * 4) as usize,
+        },
+    );
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder
+        .read_info()
+        .map_err(|e| Error::new("png.decode", e.to_string()))?;
+    let (w, h) = (reader.info().width, reader.info().height);
+    if w != WIDTH || h < COVER_HEIGHT || h > max_height {
+        return fail("png.dimensions", format!("{w}x{h} is not a cartridge size"));
+    }
+    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let frame = reader
+        .next_frame(&mut buf)
+        .map_err(|e| Error::new("png.decode", e.to_string()))?;
+    let channels = match frame.color_type {
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
+        _ => return fail("png.color", "the cover is not RGB"),
+    };
+    let mut out = Vec::with_capacity((WIDTH * COVER_HEIGHT * 3) as usize);
+    for y in 0..COVER_HEIGHT as usize {
+        let line = &buf[y * frame.line_size..];
+        for x in 0..WIDTH as usize {
+            out.extend_from_slice(&line[x * channels..x * channels + 3]);
+        }
+    }
+    Ok(out)
 }

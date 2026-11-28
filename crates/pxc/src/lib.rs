@@ -51,8 +51,17 @@ impl Report {
 
 /// Encodes a cartridge into PNG bytes and proves both copies read back.
 pub fn pack(cartridge: &Cartridge, cover: &Cover) -> Result<Vec<u8>> {
+    pack_with_title(cartridge, cover, None)
+}
+
+/// Like [`pack`], with a rendered 640x32 RGB title row.
+pub fn pack_with_title(
+    cartridge: &Cartridge,
+    cover: &Cover,
+    title: Option<&[u8]>,
+) -> Result<Vec<u8>> {
     let payload = cartridge.encode()?;
-    let file = image::write_png(&payload, cover)?;
+    let file = image::write_png(&payload, cover, title)?;
     let report = verify(&file);
     if !report.ok() {
         return Err(Error::new(

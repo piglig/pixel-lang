@@ -167,8 +167,9 @@ fn chunk_carries_the_cartridge_when_pixels_are_damaged() {
     let mut damaged = payload.clone();
     damaged[100] ^= 0xff;
     // Build an image whose pixels hold a damaged payload but whose chunk is intact.
-    let pixel_file = image::write_png(&damaged, &solid()).unwrap();
-    let good_chunk = image::read_chunk(&image::write_png(&payload, &solid()).unwrap()).unwrap();
+    let pixel_file = image::write_png(&damaged, &solid(), None).unwrap();
+    let good_chunk =
+        image::read_chunk(&image::write_png(&payload, &solid(), None).unwrap()).unwrap();
     let file = replace_chunk(&pixel_file, &good_chunk);
     let loaded = load(&file).unwrap();
     assert_eq!(loaded.source, Copy::Chunk);
@@ -181,7 +182,7 @@ fn chunk_carries_the_cartridge_when_pixels_are_damaged() {
 fn both_copies_damaged_is_one_clear_error() {
     let mut payload = cartridge().encode().unwrap();
     payload[200] ^= 1;
-    let file = image::write_png(&payload, &solid()).unwrap();
+    let file = image::write_png(&payload, &solid(), None).unwrap();
     let err = load(&file).unwrap_err();
     assert_eq!(err.code, "cartridge.unreadable");
     assert!(err.message.contains("payload.digest"));

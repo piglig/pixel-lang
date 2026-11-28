@@ -13,4 +13,6 @@ path = "src/main.rs"
 pxc = { path = "../pxc" }
 pxl = { path = "../pxl" }
 pxvm = { path = "../pxvm" }
+pxr = { path = "../pxr" }
+png = "0.17"
 getrandom = "0.2"

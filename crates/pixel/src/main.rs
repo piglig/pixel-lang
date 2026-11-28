@@ -13,6 +13,7 @@ usage:
   pixel check <project-dir | cartridge.png>
   pixel run <project-dir | cartridge.png> [--ticks N]      print each tick's output (default 20 ticks)
   pixel scene <project-dir | cartridge.png> [--ticks N]    print the view's Scene (default: the cover tick)
+  pixel render <project-dir | cartridge.png> [--ticks N] -o <frame.png>   render the view to a PNG
   pixel inspect <cartridge.png>
   pixel verify <cartridge.png>
   pixel keygen -o <key-file>
@@ -120,6 +121,7 @@ fn run(args: &[String]) -> Result<ExitCode, Failure> {
         "check" => check(&one(&a)?),
         "run" => run_world(&one(&a)?, a.ticks.unwrap_or(20), false),
         "scene" => run_world(&one(&a)?, a.ticks.unwrap_or(u64::MAX), true),
+        "render" => render_frame(&one(&a)?, a.ticks, &output(&a)?),
         "inspect" => inspect(&one(&a)?),
         "verify" => verify(&one(&a)?),
         "keygen" => keygen(&output(&a)?),
@@ -229,6 +231,62 @@ fn run_world(path: &Path, ticks: u64, scene: bool) -> Result<ExitCode, Failure> 
     Ok(ExitCode::SUCCESS)
 }
 
+/// Runs the manifest flow for `ticks` idle ticks and renders the manifest view.
+fn render_view(cart: &Cartridge, ticks: u64) -> Result<Vec<u8>, Failure> {
+    let m = &cart.manifest;
+    let view = m
+        .view
+        .as_ref()
+        .ok_or_else(|| Failure::Other("the manifest names no view".into()))?;
+    let program = std::rc::Rc::new(pxvm::build(&texts(&cart.sources)).map_err(Failure::Other)?);
+    let fault = |f: pxvm::Fault| Failure::Other(f.render(&program));
+    let mut world = pxvm::World::new(
+        program.clone(),
+        &m.entry,
+        &m.flow,
+        m.seed,
+        texts(&cart.inputs),
+    )
+    .map_err(fault)?;
+    for _ in 0..ticks {
+        world.step_idle().map_err(fault)?;
+    }
+    let value = world.view(&m.entry, view).map_err(fault)?;
+    let scene = pxr::read_scene(&program, &value)
+        .map_err(|e| Failure::Other(format!("view {view}: {e}")))?;
+    pxr::render(&scene).map_err(|e| Failure::Other(format!("rendering view {view}: {e}")))
+}
+
+/// The cover: the view rendered at the cover tick, or the solid colour when there is no view.
+fn render_cover(cart: &Cartridge) -> Result<Cover, Failure> {
+    match cart.manifest.view {
+        Some(_) => Ok(Cover::Pixels(render_view(cart, cart.manifest.cover.tick)?)),
+        None => Ok(Cover::Solid(cart.manifest.cover.rgb()?)),
+    }
+}
+
+fn render_frame(path: &Path, ticks: Option<u64>, out: &Path) -> Result<ExitCode, Failure> {
+    let cart = load_any(path)?;
+    check_sources(&cart)?;
+    let ticks = ticks.unwrap_or(cart.manifest.cover.tick);
+    let rgb = render_view(&cart, ticks)?;
+    let mut bytes = Vec::new();
+    {
+        let size = pxr::SIZE as u32;
+        let mut enc = png::Encoder::new(&mut bytes, size, size);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut w = enc
+            .write_header()
+            .map_err(|e| Failure::Other(e.to_string()))?;
+        w.write_image_data(&rgb)
+            .map_err(|e| Failure::Other(e.to_string()))?;
+    }
+    write_new(out, &bytes)?;
+    println!("rendered tick {ticks} to {}", out.display());
+    Ok(ExitCode::SUCCESS)
+}
+
 fn check(path: &Path) -> Result<ExitCode, Failure> {
     let cart = load_any(path)?;
     check_sources(&cart)?;
@@ -242,8 +300,13 @@ fn pack(project: &Path, out: &Path, sign_key: Option<&Path>) -> Result<ExitCode,
     if let Some(key_path) = sign_key {
         cart.sign(&read_key(key_path)?)?;
     }
-    let cover = Cover::Solid(cart.manifest.cover.rgb()?);
-    let png = pxc::pack(&cart, &cover)?;
+    let cover = render_cover(&cart)?;
+    let title = pxr::title_row(
+        &cart.manifest.title,
+        &cart.manifest.author,
+        pxc::image::TITLE_RGB,
+    );
+    let png = pxc::pack_with_title(&cart, &cover, Some(&title))?;
     write_new(out, &png)?;
     println!(
         "packed {} ({} bytes, {} source files)",
@@ -444,7 +507,8 @@ fn inspect(file: &Path) -> Result<ExitCode, Failure> {
 }
 
 fn verify(file: &Path) -> Result<ExitCode, Failure> {
-    let report = pxc::verify(&fs::read(file).map_err(io(file))?);
+    let bytes = fs::read(file).map_err(io(file))?;
+    let report = pxc::verify(&bytes);
     let line = |name: &str, r: &pxc::Result<Vec<SectionInfo>>| match r {
         Ok(_) => println!("  {name:<7} ok"),
         Err(e) => println!("  {name:<7} {e}"),
@@ -459,11 +523,42 @@ fn verify(file: &Path) -> Result<ExitCode, Failure> {
             "differ or unavailable"
         }
     );
-    if report.ok() {
+    // The cover is deterministic, so it can be recomputed from the program and compared.
+    let cover_ok = match pxc::load(&bytes) {
+        Ok(loaded) => {
+            let expected = render_cover(&loaded.cartridge).map(|c| match c {
+                Cover::Pixels(p) => p,
+                Cover::Solid(rgb) => rgb.repeat(pxr::SIZE * pxr::SIZE),
+            });
+            match (expected, pxc::image::read_cover(&bytes)) {
+                (Ok(e), Ok(actual)) if e == actual => {
+                    println!(
+                        "  cover   verified: it is what the program draws at tick {}",
+                        loaded.cartridge.manifest.cover.tick
+                    );
+                    true
+                }
+                (Ok(_), Ok(_)) => {
+                    println!("  cover   does not match what the program draws; the image was edited or made elsewhere");
+                    false
+                }
+                (Err(Failure::Other(e) | Failure::Usage(e)), _) => {
+                    println!("  cover   could not be recomputed: {e}");
+                    false
+                }
+                (_, Err(e)) => {
+                    println!("  cover   unreadable: {e}");
+                    false
+                }
+            }
+        }
+        Err(_) => false,
+    };
+    if report.ok() && cover_ok {
         println!("ok");
         Ok(ExitCode::SUCCESS)
     } else if report.chunk.is_ok() || report.pixels.is_ok() {
-        println!("loadable, but not every copy is intact");
+        println!("loadable, but not every check passed");
         Ok(ExitCode::from(1))
     } else {
         println!("unreadable");
