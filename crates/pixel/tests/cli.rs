@@ -177,3 +177,96 @@ fn events_and_replays() {
         "{text}"
     );
 }
+
+fn http_get(port: u16, path: &str, host: &str) -> (u16, Vec<u8>) {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        s,
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).unwrap();
+    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&buf[..split]).into_owned();
+    let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    (status, buf[split + 4..].to_vec())
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &to.join(e.file_name()));
+        } else {
+            std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+#[test]
+fn watch_rebuilds_on_save() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let dir = scratch("watch");
+    let project = dir.join("pond");
+    copy_dir(Path::new(&example("tidepool")), &project);
+    let wasm = dir.join("player.wasm");
+    std::fs::write(&wasm, b"stand-in").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pixel"))
+        .args(["play", project.to_str().unwrap(), "--watch"])
+        .env("PIXEL_NO_OPEN", "1")
+        .env("PIXEL_WASM", &wasm)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let port: u16 = loop {
+        let mut line = String::new();
+        assert!(out.read_line(&mut line).unwrap() > 0, "server exited");
+        if let Some(rest) = line.split("http://127.0.0.1:").nth(1) {
+            break rest.split('/').next().unwrap().parse().unwrap();
+        }
+    };
+    let host = format!("127.0.0.1:{port}");
+    let result = std::panic::catch_unwind(|| {
+        let (status, page) = http_get(port, "/", &host);
+        assert_eq!(status, 200);
+        assert!(String::from_utf8_lossy(&page).contains("const PIXEL_WATCH = \"1\""));
+        let (status, cart) = http_get(port, "/cart", &host);
+        assert_eq!(status, 200);
+        assert_eq!(&cart[1..4], b"PNG");
+        assert_eq!(
+            http_get(port, "/", &format!("attacker.example:{port}")).0,
+            403
+        );
+
+        // Saving a file pushes a new version to listening players.
+        let mut events = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(events, "GET /events HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+        events
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let main = project.join("src/main.pxl");
+        let src = std::fs::read_to_string(&main).unwrap();
+        std::fs::write(&main, src.replace("output moved.size()", "output moved")).unwrap();
+        let mut seen = String::new();
+        let mut buf = [0u8; 256];
+        while !seen.contains("data: 2") {
+            let n = events.read(&mut buf).unwrap();
+            assert!(n > 0, "event stream closed: {seen}");
+            seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+        // A broken build reports its diagnostics; the player keeps the last good one.
+        let (status, body) = http_get(port, "/cart", &host);
+        assert_eq!(status, 422);
+        assert!(String::from_utf8_lossy(&body).contains("type.mismatch"));
+    });
+    child.kill().unwrap();
+    child.wait().unwrap();
+    if let Err(e) = result {
+        std::panic::resume_unwind(e);
+    }
+}

@@ -78,3 +78,22 @@ if (eventsCartPath) {
   if (rt.json("info").replayTicks !== 8) fail("saved replay");
   console.log("ok: events, forks, comparison and saved replays");
 }
+
+// What a hot reload does: reload the cartridge, re-send the timeline's events at their
+// ticks, and return to the same tick. The world must come back exactly as it was.
+if (eventsCartPath) {
+  const cart = new Uint8Array(fs.readFileSync(eventsCartPath));
+  rt.load(cart);
+  rt.call("step");
+  rt.sendEvent("Some(Request(2))");
+  for (let i = 0; i < 6; i++) rt.call("step");
+  const tick = rt.x.tick(), events = rt.json("events");
+  rt.call("output");
+  const before = rt.text();
+  rt.load(cart);
+  for (const e of events) { rt.call("seek", e.tick); rt.sendEvent(e.text); }
+  rt.call("seek", tick);
+  rt.call("output");
+  if (rt.text() !== before || rt.x.tick() !== tick) fail("reload did not restore the world");
+  console.log("ok: reload restores the world at tick " + tick);
+}

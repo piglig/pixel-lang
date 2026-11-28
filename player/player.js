@@ -433,6 +433,27 @@ class Player {
     this.update();
   }
 
+  /// Swaps in a rebuilt cartridge and replays the active timeline's events up to the same
+  /// tick, so editing code keeps your place in the world.
+  reload(bytes) {
+    const keep = this.info ? { tick: this.rt.x.tick(), events: this.rt.json("events"), playing: this.playing } : null;
+    this.load(bytes);
+    if (!keep) return;
+    const skipped = [];
+    for (const e of keep.events) {
+      try {
+        this.rt.call("seek", e.tick);
+        this.rt.sendEvent(e.text);
+      } catch (err) { skipped.push(`tick ${e.tick}: ${err.message}`); }
+    }
+    try { this.rt.call("seek", keep.tick); } catch (err) { this.fault(err.message); }
+    this.logs = this.rt.json("logs", 0); this.logCount = this.logs.length;
+    this.snap();
+    this.update();
+    this.setPlaying(keep.playing);
+    $("evmsg").textContent = skipped.length ? `Some events no longer fit the new code:\n${skipped.join("\n")}` : "";
+  }
+
   // ---- timelines ----
 
   fork() {
@@ -718,6 +739,31 @@ async function main() {
     if (e.code === "ArrowRight") stepOnce();
   });
   if (PIXEL_CART && !PIXEL_CART.startsWith("%%")) open(b64(PIXEL_CART));
+  if (PIXEL_WATCH === "1") watch(player);
+}
+
+/// Live mode (`pixel play --watch`): rebuild on every save, keep the place in time.
+function watch(player) {
+  const status = $("meta");
+  const fetchCart = async () => {
+    const r = await fetch("/cart", { cache: "no-store" });
+    if (!r.ok) {
+      player.fault(`Build failed; still running the last version.\n\n${await r.text()}`);
+      status.dataset.live = "error";
+      return;
+    }
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    try {
+      if (player.info) player.reload(bytes); else player.load(bytes);
+      player.fault(null);
+      $("badge").hidden = false;
+      $("badge").textContent = `live · ${new Date().toLocaleTimeString()}`;
+    } catch (e) { player.fault(e.message); }
+  };
+  fetchCart();
+  const source = new EventSource("/events");
+  source.onmessage = () => fetchCart();
+  source.onerror = () => { $("badge").textContent = "live · disconnected"; };
 }
 
 main().catch((e) => { document.body.innerHTML = `<pre style="padding:20px;color:#ff8a8a">${e.message}</pre>`; });

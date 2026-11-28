@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod watch;
+
 use pxc::{Archive, Cartridge, Copy, Cover, Kind, Manifest, SectionInfo, SpriteSheet};
 
 const USAGE: &str = "\
@@ -15,7 +17,8 @@ usage:
                    print each tick's output; events from a script or the cartridge's replay
   pixel scene <project-dir | cartridge.png> [--ticks N]    print the view's Scene (default: the cover tick)
   pixel render <project-dir | cartridge.png> [--ticks N] -o <frame.png>   render the view to a PNG
-  pixel play <project-dir | cartridge.png> [-o player.html]   open the cartridge in the browser player
+  pixel play <project-dir | cartridge.png> [-o player.html] [--watch]
+                   open the cartridge in the browser player; --watch reloads on every save
   pixel inspect <cartridge.png>
   pixel verify <cartridge.png>
   pixel keygen -o <key-file>
@@ -57,6 +60,13 @@ impl From<pxc::Error> for Failure {
     }
 }
 
+/// The message of a failure, for code that reports text.
+fn failure_text(f: Failure) -> String {
+    match f {
+        Failure::Usage(m) | Failure::Other(m) => m,
+    }
+}
+
 fn io(path: &Path) -> impl Fn(std::io::Error) -> Failure + '_ {
     move |e| Failure::Other(format!("{}: {e}", path.display()))
 }
@@ -69,6 +79,7 @@ struct Args {
     ticks: Option<u64>,
     events: Option<PathBuf>,
     record: Option<PathBuf>,
+    watch: bool,
 }
 
 fn parse(args: &[String]) -> Result<Args, Failure> {
@@ -79,6 +90,7 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
         ticks: None,
         events: None,
         record: None,
+        watch: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -92,6 +104,7 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
             "--sign-key" => out.sign_key = Some(value(a)?),
             "--events" => out.events = Some(value(a)?),
             "--record" => out.record = Some(value(a)?),
+            "--watch" => out.watch = true,
             "--ticks" => {
                 let v = value(a)?;
                 out.ticks = Some(
@@ -136,7 +149,7 @@ fn run(args: &[String]) -> Result<ExitCode, Failure> {
         ),
         "scene" => run_world(&one(&a)?, a.ticks, true, a.events.as_deref(), None),
         "render" => render_frame(&one(&a)?, a.ticks, &output(&a)?),
-        "play" => play(&one(&a)?, a.output.as_deref()),
+        "play" => play(&one(&a)?, a.output.as_deref(), a.watch),
         "inspect" => inspect(&one(&a)?),
         "verify" => verify(&one(&a)?),
         "keygen" => keygen(&output(&a)?),
@@ -680,7 +693,45 @@ fn find_player_wasm() -> Result<Vec<u8>, Failure> {
     ))
 }
 
-fn play(path: &Path, out: Option<&Path>) -> Result<ExitCode, Failure> {
+/// Opens a file or URL with the system's default handler.
+fn open_in_browser(target: &std::ffi::OsStr) -> bool {
+    let status = if cfg!(target_os = "windows") {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", ""])
+            .arg(target)
+            .status()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(target).status()
+    } else {
+        std::process::Command::new("xdg-open").arg(target).status()
+    };
+    status.is_ok_and(|s| s.success())
+}
+
+fn play(path: &Path, out: Option<&Path>, live: bool) -> Result<ExitCode, Failure> {
+    if live {
+        if !path.is_dir() {
+            return Err(Failure::Usage("--watch needs a project directory".into()));
+        }
+        let wasm = base64(&find_player_wasm()?);
+        let page = |_port: u16| {
+            PLAYER_HTML
+                .replace("%%WASM%%", &wasm)
+                .replace("%%CART%%", "")
+                .replace("%%WATCH%%", "1")
+                .replace("%%PLAYER%%", PLAYER_JS)
+        };
+        watch::serve(path.to_path_buf(), page, |url| {
+            if std::env::var_os("PIXEL_NO_OPEN").is_some() {
+                return;
+            }
+            if !open_in_browser(std::ffi::OsStr::new(url)) {
+                println!("open {url} in a browser");
+            }
+        })
+        .map_err(|e| Failure::Other(e.to_string()))?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let (title, png) = if path.is_dir() {
         let (cart, png) = pack_bytes(path, None)?;
         (cart.manifest.title, png)
@@ -693,6 +744,7 @@ fn play(path: &Path, out: Option<&Path>) -> Result<ExitCode, Failure> {
     let html = PLAYER_HTML
         .replace("%%WASM%%", &base64(&wasm))
         .replace("%%CART%%", &base64(&png))
+        .replace("%%WATCH%%", "0")
         .replace("%%PLAYER%%", PLAYER_JS);
     let target = match out {
         Some(p) => p.to_path_buf(),
@@ -712,20 +764,8 @@ fn play(path: &Path, out: Option<&Path>) -> Result<ExitCode, Failure> {
     };
     fs::write(&target, html).map_err(io(&target))?;
     println!("player written to {}", target.display());
-    if out.is_none() {
-        let opened = if cfg!(target_os = "windows") {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", ""])
-                .arg(&target)
-                .status()
-        } else if cfg!(target_os = "macos") {
-            std::process::Command::new("open").arg(&target).status()
-        } else {
-            std::process::Command::new("xdg-open").arg(&target).status()
-        };
-        if !opened.is_ok_and(|s| s.success()) {
-            println!("open it in a browser to play");
-        }
+    if out.is_none() && !open_in_browser(target.as_os_str()) {
+        println!("open it in a browser to play");
     }
     Ok(ExitCode::SUCCESS)
 }
