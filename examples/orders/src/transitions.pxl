@@ -1,0 +1,15 @@
+import "model.pxl" as model
+
+// A tick without an event only checks expiry.
+export fn Transition(previous: model.Order, event: Option[model.Event], now: int) -> model.Decision = match (previous.status, event) {
+    (.AwaitingPayment, .None) if now >= previous.expiresAt => model.Accept(previous, .Expired),
+    (_, .None) => model.Accept(previous, previous.status),
+    (.AwaitingPayment, .Some(.Pay(_))) if now >= previous.expiresAt => model.Reject(previous, .PaymentExpired),
+    (.AwaitingPayment, .Some(.Pay(cents))) if cents != previous.totalCents => model.Reject(previous, .AmountMismatch(previous.totalCents, cents)),
+    (.AwaitingPayment, .Some(.Pay(_))) => model.Accept(previous, .Paid),
+    (.Expired, .Some(.Pay(_))) => model.Reject(previous, .PaymentExpired),
+    (.Paid, .Some(.Ship(tracking))) if len(tracking) == 0 => model.Reject(previous, .MissingTracking),
+    (.Paid, .Some(.Ship(tracking))) => model.Accept(previous, .Shipped(tracking)),
+    (.AwaitingPayment, .Some(.Cancel)) => model.Accept(previous, .Cancelled),
+    (_, .Some(e)) => model.Reject(previous, .InvalidTransition(previous.status, e))
+}

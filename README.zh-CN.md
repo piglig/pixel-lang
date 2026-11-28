@@ -15,7 +15,8 @@ PixelLang 是确定性的空间模拟语言。写一个世界和它的规则，�
 | 里程碑 | 状态 |
 | --- | --- |
 | M1 卡带容器 | 已完成：`crates/pxc`，`pixel pack / unpack / inspect / verify / keygen` |
-| M2 `view` 声明 | 下一步 |
+| M2 语言前端与 `view` | 已完成：`crates/pxl`（语法分析、类型检查、`flow`、`view`），`pixel check` |
+| M2b 字节码虚拟机 | 下一步 |
 | M3 参考光栅化器与封面 | 计划中 |
 | M4 Studio 播放器 | 计划中 |
 | M5 回放与分叉 | 计划中 |
@@ -35,6 +36,7 @@ target/release/pixel unpack world.png -o recovered
 
 ## 文档
 
+- [语言参考](docs/language.md)
 - [卡带格式 v2](docs/cartridge.md)
 - [语言核心：保留什么、删除了什么](docs/language-core.md)
 

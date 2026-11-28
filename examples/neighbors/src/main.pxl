@@ -1,0 +1,16 @@
+fn Room() -> Space[string, string] {
+    let origin = Point3{x: 0.0, y: 0.0, z: 0.0}
+    return Space::[string, string]().insert("observer", origin, "observer").insert("visitor", origin, "visitor")
+}
+
+// An observer stays at the origin while a visitor walks away along Z and comes back.
+// The output is how many entities the observer sees within 2 meters.
+export flow Neighbors() step() -> int {
+    state room = Room()
+    let observer = room.entityId("observer")
+    let visitor = room.entityId("visitor")
+    let z = float64(tick % 80) / 10.0
+    let moved = room.move(visitor, Point3{x: 0.0, y: 0.0, z: z})
+    next room = moved
+    output len(moved.neighbors(observer, 2.0))
+}

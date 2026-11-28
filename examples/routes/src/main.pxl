@@ -1,0 +1,49 @@
+record Road { cost: int, enabled: bool = true }
+
+fn Network() -> Space[string, Road] {
+    var network = Space::[string, Road]()
+    for i, name in ["A", "B", "C", "D"] {
+        network = network.insert(name, Point3{x: float64(i), y: 0.0, z: float64(i)}, name)
+    }
+    network = network.connect("A-B", network.entityId("A"), network.entityId("B"), Road{cost: 5})
+    network = network.connect("A-C", network.entityId("A"), network.entityId("C"), Road{cost: 20})
+    network = network.connect("B-C", network.entityId("B"), network.entityId("C"), Road{cost: 2})
+    network = network.connect("C-D", network.entityId("C"), network.entityId("D"), Road{cost: 1})
+    network = network.connect("A-D", network.entityId("A"), network.entityId("D"), Road{cost: 1, enabled: false})
+    return network
+}
+
+// One round of relaxation over every enabled road; -1 means unreachable so far.
+fn Relax(network: Space[string, Road], previous: [int]) -> [int] {
+    var distances = previous
+    let stations = ["A", "B", "C", "D"]
+    for id, station in stations {
+        if previous[id] >= 0 {
+            for road in network.outgoing(network.entityId(station)) {
+                if road.payload.enabled {
+                    var target = 0
+                    while stations[target] != road.target.key { target += 1 }
+                    let candidate = previous[id] + road.payload.cost
+                    if distances[target] < 0 || candidate < distances[target] {
+                        distances[target] = candidate
+                    }
+                }
+            }
+        }
+    }
+    return distances
+}
+
+// Distances settle one round per tick. At tick 3 the shortcut A-D opens.
+export flow Routes() step() -> [int] {
+    state network = Network()
+    state distances: [int] = [0, -1, -1, -1]
+    var current = network
+    if tick == 3 {
+        current = network.setLinkPayload(network.linkId("A-D"), Road{cost: 1})
+    }
+    let updated = Relax(current, distances)
+    next network = current
+    next distances = updated
+    output updated
+}

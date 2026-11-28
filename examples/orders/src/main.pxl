@@ -1,0 +1,10 @@
+import "model.pxl" as model
+import "transitions.pxl" as transitions
+
+// One order that expires at tick 60, three seconds into a 20 tick/s world.
+export flow Order() step(event: Option[model.Event]) -> model.Decision {
+    state order = model.Order{id: "A-1001", totalCents: 1299, expiresAt: 60}
+    let decision = transitions.Transition(order, event, tick)
+    next order = decision.order
+    output decision
+}

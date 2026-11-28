@@ -1,0 +1,8 @@
+export enum Command { Request(floor: int), Tick, Open, Close }
+export enum Rejection { InvalidFloor(floor: int), DoorsOpen, InTransit }
+export record Status { floor: int = 0, target: int = 0, doorsOpen: bool = true }
+export record View {
+    status: Status,
+    scene: Space[bool, bool],
+    nearbyFloors: [int]
+}

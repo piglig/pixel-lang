@@ -1,0 +1,40 @@
+import "model.pxl" as model
+import "controller.pxl" as controller
+import "std/view.pxl" as v
+import "std/collections.pxl" as collections
+
+// The host steps the elevator once per tick, with a passenger's command when there is one.
+export flow Elevator() step(command: Option[model.Command]) -> Result[model.View, model.Rejection] {
+    state status = model.Status{}
+    state scene = controller.Arrange(Space::[bool, bool](), model.Status{})
+    let event = match command { .Some(c) => c, .None => model.Command.Tick }
+    let decision = controller.Control(status, event)
+    let updated = match decision { .Ok(value) => value, .Err(_) => status }
+    let arranged = controller.Arrange(scene, updated)
+    next status = updated
+    next scene = arranged
+    output match decision {
+        .Ok(value) => .Ok(controller.Inspect(value, arranged)),
+        .Err(reason) => .Err(reason)
+    }
+}
+
+fn Draw(e: Entity[bool]) -> v.Mark {
+    if e.payload {
+        return v.Mark{key: e.id.key, at: e.position, shape: .Box(Vec3{x: 1.6, y: 2.4, z: 1.6}), style: v.Glow(v.Rgb(255, 196, 120))}
+    }
+    return v.Mark{key: e.id.key, at: e.position, shape: .Line(e.position + Vec3{x: 2.0, y: 0.0, z: 0.0}, 0.1), style: v.Flat(v.Rgb(90, 120, 130))}
+}
+
+export view ElevatorView(s: Elevator.State, last: Elevator.Output) -> v.Scene {
+    let message = match last {
+        .Ok(result) => "floor " + string(result.status.floor),
+        .Err(reason) => controller.Message(reason)
+    }
+    return v.Scene{
+        camera: .Orbit(Point3{x: 0.0, y: 4.5, z: 0.0}, 18.0, 0.0, 0.0),
+        background: v.Rgb(16, 20, 24),
+        marks: collections.Map(s.scene.entities(), Draw),
+        labels: [v.Label{text: message}]
+    }
+}

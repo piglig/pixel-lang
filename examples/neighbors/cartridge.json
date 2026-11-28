@@ -1,0 +1,10 @@
+{
+  "title": "Neighbors",
+  "author": "PixelLang examples",
+  "entry": "main.pxl",
+  "language": "0.2",
+  "seed": 7,
+  "tickRate": 20,
+  "flow": "Neighbors",
+  "cover": { "tick": 120, "color": "#101418" }
+}

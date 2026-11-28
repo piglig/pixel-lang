@@ -11,4 +11,5 @@ path = "src/main.rs"
 
 [dependencies]
 pxc = { path = "../pxc" }
+pxl = { path = "../pxl" }
 getrandom = "0.2"

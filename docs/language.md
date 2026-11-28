@@ -1,0 +1,161 @@
+# PixelLang 语言参考（v2）
+
+实现：`crates/pxl`。示例：`examples/`。所有程序都是确定性的：没有墙钟、没有系统随机数、没有文件写入，同样的卡带和输入在任何机器上得到逐位相同的结果。
+
+## 程序结构
+
+一个项目由若干 `.pxl` 文件组成。模块只包含声明，没有顶层语句。
+
+```pixellang
+import "model.pxl" as model          // 相对当前文件
+import "std/view.pxl" as v           // 标准库：std/view.pxl、std/collections.pxl
+
+export record Fish { velocity: Vec3, size: float64 = 1.0 }
+export enum Event { Feed(amount: int), Storm }
+export fn Speed(f: Fish) -> float64 = f.velocity.length()
+export flow Pond() step(event: Option[Event]) -> int { ... }
+export view PondView(s: Pond.State, last: Pond.Output) -> v.Scene { ... }
+```
+
+跨模块使用必须 `export`。语句以换行或 `;` 分隔；圆括号和方括号内的换行会被忽略，记录字面量和 match 分支之间可以自由换行，行尾是二元运算符时表达式会延续到下一行。注释用 `//`。
+
+## 类型
+
+| 类型 | 说明 |
+| --- | --- |
+| `int` | 64 位有符号整数，溢出属于执行故障；`/` 向零截断 |
+| `float64` | 只允许有限值 |
+| `bool`、`string` | 字符串为 UTF-8，`+` 拼接 |
+| `[T]`、`map[K, V]` | 值语义；map 按插入顺序迭代；键可以是任何支持 `==` 的类型，包括记录 |
+| `record`、`enum` | 名义类型，可带泛型参数；记录字段可以有默认值 |
+| `Option[T]`、`Result[T, E]` | 内置枚举：`Some`/`None`、`Ok`/`Err` |
+| `fn(A, B) -> R` | 函数值与闭包；闭包按值捕获，捕获的变量只读 |
+| `Space[T, L]` | 空间快照：实体载荷 `T`，连接载荷 `L` |
+| `Entity[T]`、`Link[L]`、`EntityId`、`LinkId` | 快照中的对象与它们的身份 |
+| `Point3`、`Vec3` | 位置与位移，字段 `x`、`y`、`z` |
+| `Rng` | 确定性随机数生成器 |
+
+没有隐式转换，`int` 与 `float64` 不能混合运算，用 `float64(n)` 和 `int(x)` 转换。
+
+## 声明
+
+```pixellang
+fn Area(w: float64, h: float64) -> float64 = w * h      // 表达式函数
+fn Clamp(n: int) -> int {                                // 块函数，每条路径都要 return
+    if n < 0 { return 0 }
+    return n
+}
+fn Largest[T: Ord](xs: [T]) -> Option[T] { ... }        // 泛型；约束 Eq、Ord、Num
+record Box[T] { value: T }
+enum Tree[T] { Leaf, Node(value: T, children: [Tree[T]]) }
+```
+
+约束的蕴含关系是 `Num` ⊃ `Ord` ⊃ `Eq`。`Eq` 允许 `==`，`Ord` 允许 `<`，`Num` 允许算术运算。泛型参数通常由实参推断，也可以显式写出：`Largest::[int](xs)`。
+
+## 语句
+
+```pixellang
+let x = 1                    // 只读
+var total: int = 0           // 可变
+total += x                   // 复合赋值：+= -= *= /= %=
+items[0] = 5                 // 元素与字段的原地更新只作用于本地副本
+if a { ... } else if b { ... } else { ... }
+while cond { ... }
+for item in items { ... }    // 也可以写 for i, item in items
+for key, value in table { ... }
+break / continue / return value
+```
+
+同一函数内不允许重名遮蔽。表达式语句只能是调用或 match；返回 `Result` 的调用不能丢弃结果。`return`、`break`、`continue` 之后的语句会被报为不可达。
+
+## 表达式
+
+- 运算符优先级从低到高：`||`、`&&`、`== !=`、`< <= > >=`、`+ -`、`* / %`、一元 `- !`、后缀（调用、字段、下标、`?`、`::[T]`、记录构造、`with`）。
+- 记录：`Fish{velocity, size: 2.0}`（同名局部变量可简写），`fish with {size: 3.0}` 生成修改后的副本。
+- 枚举：`Event.Feed(3)`、`model.Event.Storm`，或在类型已知时写 `.Feed(3)`。
+- `?`：在返回 `Option`/`Result` 的函数中提前返回 `None`/`Err`。
+- `match`：必须穷尽，可带守卫和元组主体。
+
+```pixellang
+let label = match (status, event) {
+    (.Waiting, .Some(.Pay(cents))) if cents > 0 => "paid",
+    (_, .None) => "idle",
+    (_, _) => "other"
+}
+```
+
+- 匿名函数：`fn(x) = x * 2`，或 `fn(a: int, b: int) -> int { return a + b }`。参数类型通常由上下文推断。
+- 修改接收者的方法只能用在 `var` 上：`xs.append(v)`、`table.remove(k)`、`rng.int(lo, hi)`、`rng.float()`。
+
+## 空间
+
+```pixellang
+var world = Space::[Fish, Road]()
+world = world.insert("fish-1", Point3{x: 0.0, y: 0.0, z: 0.0}, Fish{velocity: Vec3{x: 1.0, y: 0.0, z: 0.0}})
+let id = world.entityId("fish-1")
+for e in world.neighbors(id, 5.0) { ... }     // 半径内的其他实体，按插入顺序
+let moved = world.move(id, Point3{x: 1.0, y: 0.0, z: 0.0})
+```
+
+| 方法 | 结果 |
+| --- | --- |
+| `insert(key, at, payload)`、`move(id, at)`、`setPayload(id, payload)`、`remove(id)` | 新的 Space |
+| `connect(key, from, to, payload)`、`disconnect(linkId)`、`setLinkPayload(linkId, payload)` | 新的 Space |
+| `entityId(key)`、`linkId(key)` | 身份；不检查对象是否存在 |
+| `get(id)` / `require(id)`、`getLink(id)` / `requireLink(id)` | `Option[...]` / 对象，后者在缺失时属于执行故障 |
+| `neighbors(id, radius)`、`outgoing(id)`、`incoming(id)`、`entities()`、`links()` | 数组 |
+| `size()`、`linkCount()` | `int` |
+
+`Point3 - Point3` 得到 `Vec3`，`Point3 ± Vec3` 得到 `Point3`，`Vec3` 可以与 `Vec3` 加减，也可以乘除 `float64`。`p.distance(q)`、`v.dot(w)`、`v.length()`、`v.normalized()`。
+
+## flow：世界的规则
+
+宿主每个 tick 调用一次 `step`。
+
+```pixellang
+export flow Pond() step(event: Option[Event]) -> int {
+    state fish = School(24)            // 状态声明必须写在最前面，只在创建时求值一次
+    state rng = Rng(seed())
+    var r = rng                        // 状态在本步内只读；复制到 var 再修改
+    let moved = Drift(fish, r)
+    next fish = moved                  // 每个状态最多设置一次，未设置的保持不变
+    next rng = r
+    output moved.size()                // 必须是最后一条语句
+}
+```
+
+- 本步内可以读取 `tick`（从 0 开始的步数）、step 参数和全部状态。
+- `state` / `next` / `output` 只能出现在 flow 主体的顶层；flow 内不能 `return`。
+- 编译器为每个 flow 生成记录类型 `Pond.State`（字段即全部状态），`Pond.Output` 是输出类型的别名。
+- 作为卡带入口的 flow 不能有参数。
+
+## view：世界的样子
+
+```pixellang
+export view PondView(s: Pond.State, last: Pond.Output) -> v.Scene = v.Scene{
+    camera: .Top(Point3{x: 0.0, y: 0.0, z: 0.0}, 44.0),
+    background: v.Rgb(4, 20, 26),
+    marks: c.Map(s.fish.entities(), fn(e) = v.Mark{key: e.id.key, at: e.position, shape: .Dot(0.5), style: v.Glow(v.Hsl(30.0, 1.0, 0.6))})
+}
+```
+
+view 的第一个参数是某个 flow 的 `State`，可选的第二个参数是同一个 flow 的 `Output`，返回 `std/view.pxl` 中的 `Scene`。`Scene`、`Mark`、`Shape`、`Camera`、`Style`、`Label`、`Effect` 的定义见 [std/view.pxl](../crates/pxl/src/std/view.pxl)。相邻两个 tick 中 `key` 相同的 Mark 会被插值。
+
+## 内置函数
+
+| 函数 | 说明 |
+| --- | --- |
+| `len(x)` | 数组、map 或字符串的长度 |
+| `string(x)`、`int(x)`、`float64(x)` | 转换；`int` 向零截断 |
+| `abs`、`min`、`max`、`clamp` | 数值与可比较类型 |
+| `sqrt`、`sin`、`cos`、`atan2`、`exp`、`ln`、`floor`、`ceil`、`round` | `float64` 运算，各平台结果一致 |
+| `range(a, b)` | `[a, a+1, ..., b-1]` |
+| `split(s, sep)`、`trim(s)`、`parseInt(s)`、`parseFloat(s)` | 文本处理；解析失败返回 `None` |
+| `inputText(path)` | 读取卡带 `INPT` 中的文件，返回 `Option[string]` |
+| `seed()`、`Rng(seed)` | 卡带种子与确定性随机数 |
+| `assert(cond, message)` | 条件不成立属于执行故障 |
+| `log(value)` | 确定性日志，写入回放记录 |
+
+## 诊断
+
+每条诊断都带有稳定的代码，如 `type.mismatch`、`match.exhaustive`、`flow.next`，以及文件、行和列。用 `pixel check <项目目录或卡带>` 检查；`pixel pack` 打包前会自动检查。

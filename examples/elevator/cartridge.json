@@ -1,0 +1,11 @@
+{
+  "title": "Elevator",
+  "author": "PixelLang examples",
+  "entry": "main.pxl",
+  "language": "0.2",
+  "seed": 7,
+  "tickRate": 20,
+  "flow": "Elevator",
+  "view": "ElevatorView",
+  "cover": { "tick": 120, "color": "#101418" }
+}

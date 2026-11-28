@@ -1,4 +1,4 @@
-//! `pixel`: the PixelLang toolchain. M1 covers cartridge packing and inspection.
+//! `pixel`: the PixelLang toolchain. Cartridges and the language frontend.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ const USAGE: &str = "\
 usage:
   pixel pack <project-dir> -o <cartridge.png> [--sign-key <key-file>]
   pixel unpack <cartridge.png> -o <empty-dir>
+  pixel check <project-dir | cartridge.png>
   pixel inspect <cartridge.png>
   pixel verify <cartridge.png>
   pixel keygen -o <key-file>
@@ -104,6 +105,7 @@ fn run(args: &[String]) -> Result<ExitCode, Failure> {
     match cmd.as_str() {
         "pack" => pack(&one(&a)?, &output(&a)?, a.sign_key.as_deref()),
         "unpack" => unpack(&one(&a)?, &output(&a)?),
+        "check" => check(&one(&a)?),
         "inspect" => inspect(&one(&a)?),
         "verify" => verify(&one(&a)?),
         "keygen" => keygen(&output(&a)?),
@@ -115,7 +117,7 @@ fn run(args: &[String]) -> Result<ExitCode, Failure> {
     }
 }
 
-fn pack(project: &Path, out: &Path, sign_key: Option<&Path>) -> Result<ExitCode, Failure> {
+fn load_project(project: &Path) -> Result<Cartridge, Failure> {
     let manifest_path = project.join(MANIFEST_FILE);
     let manifest = Manifest::parse(&fs::read(&manifest_path).map_err(io(&manifest_path))?)
         .map_err(|e| Failure::Other(format!("{}: {e}", manifest_path.display())))?;
@@ -129,6 +131,49 @@ fn pack(project: &Path, out: &Path, sign_key: Option<&Path>) -> Result<ExitCode,
         cart.sprites = Some(SpriteSheet::decode(&bytes)?);
     }
     cart.replay = read_optional(&project.join(REPLAY_FILE))?;
+    Ok(cart)
+}
+
+/// Type-checks a cartridge's sources and its manifest contract; prints every diagnostic.
+fn check_sources(cart: &Cartridge) -> Result<(), Failure> {
+    let files: std::collections::BTreeMap<String, String> = cart
+        .sources
+        .files()
+        .map(|(p, d)| (p.to_string(), String::from_utf8_lossy(d).into_owned()))
+        .collect();
+    let checked = pxl::check(&files);
+    let m = &cart.manifest;
+    let mut diagnostics = checked.diagnostics.clone();
+    if checked.ok() {
+        diagnostics = checked.check_entry(&m.entry, &m.flow, m.view.as_deref());
+    }
+    for d in &diagnostics {
+        eprintln!("{}", checked.sources.render(d));
+    }
+    if diagnostics.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Other(format!(
+            "{} problem(s) in the sources",
+            diagnostics.len()
+        )))
+    }
+}
+
+fn check(path: &Path) -> Result<ExitCode, Failure> {
+    let cart = if path.is_dir() {
+        load_project(path)?
+    } else {
+        pxc::load(&fs::read(path).map_err(io(path))?)?.cartridge
+    };
+    check_sources(&cart)?;
+    println!("ok: {} source file(s)", cart.sources.len());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn pack(project: &Path, out: &Path, sign_key: Option<&Path>) -> Result<ExitCode, Failure> {
+    let mut cart = load_project(project)?;
+    check_sources(&cart)?;
     if let Some(key_path) = sign_key {
         cart.sign(&read_key(key_path)?)?;
     }

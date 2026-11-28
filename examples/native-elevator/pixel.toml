@@ -1,5 +1,0 @@
-format = 1
-
-[project]
-name = "Native elevator"
-entry = "main.pxl"

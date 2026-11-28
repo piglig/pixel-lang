@@ -15,7 +15,8 @@ PixelLang is a deterministic language for spatial simulations. Write a world and
 | Milestone | State |
 | --- | --- |
 | M1 Cartridge container | Done: `crates/pxc`, `pixel pack / unpack / inspect / verify / keygen` |
-| M2 `view` declaration | Next |
+| M2 Language frontend and `view` | Done: `crates/pxl` (parser, type checker, `flow`, `view`), `pixel check` |
+| M2b Bytecode VM | Next |
 | M3 Reference rasterizer and covers | Planned |
 | M4 Studio player | Planned |
 | M5 Replay and forking | Planned |
@@ -35,6 +36,7 @@ A project directory holds `cartridge.json` (the manifest), `src/**.pxl` and opti
 
 ## Documents
 
+- [Language reference](docs/language.md)
 - [Cartridge format v2](docs/cartridge.md)
 - [Language core: what stays and what was cut](docs/language-core.md)
 

@@ -231,6 +231,7 @@ version = "0.2.0"
 dependencies = [
  "getrandom",
  "pxc",
+ "pxl",
 ]
 
 [[package]]
@@ -277,6 +278,10 @@ dependencies = [
  "serde_json",
  "sha2",
 ]
+
+[[package]]
+name = "pxl"
+version = "0.2.0"
 
 [[package]]
 name = "quote"

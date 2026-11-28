@@ -1,0 +1,8 @@
+[package]
+name = "pxl"
+description = "PixelLang language frontend: lexer, parser and type checker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

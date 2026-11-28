@@ -1,0 +1,135 @@
+// Collection algorithms. Every function returns a new value; inputs never change.
+
+export fn Map[T, U](values: [T], f: fn(T) -> U) -> [U] {
+    var out: [U] = []
+    for value in values { out.append(f(value)) }
+    return out
+}
+
+export fn Filter[T](values: [T], keep: fn(T) -> bool) -> [T] {
+    var out: [T] = []
+    for value in values {
+        if keep(value) { out.append(value) }
+    }
+    return out
+}
+
+export fn Fold[T, A](values: [T], initial: A, step: fn(A, T) -> A) -> A {
+    var acc = initial
+    for value in values { acc = step(acc, value) }
+    return acc
+}
+
+export fn Any[T](values: [T], test: fn(T) -> bool) -> bool {
+    for value in values {
+        if test(value) { return true }
+    }
+    return false
+}
+
+export fn All[T](values: [T], test: fn(T) -> bool) -> bool {
+    for value in values {
+        if !test(value) { return false }
+    }
+    return true
+}
+
+export fn Count[T](values: [T], test: fn(T) -> bool) -> int {
+    var n = 0
+    for value in values {
+        if test(value) { n += 1 }
+    }
+    return n
+}
+
+export fn Find[T](values: [T], test: fn(T) -> bool) -> Option[T] {
+    for value in values {
+        if test(value) { return .Some(value) }
+    }
+    return .None
+}
+
+export fn Contains[T: Eq](values: [T], target: T) -> bool {
+    for value in values {
+        if value == target { return true }
+    }
+    return false
+}
+
+export fn IndexOf[T: Eq](values: [T], target: T) -> Option[int] {
+    for i, value in values {
+        if value == target { return .Some(i) }
+    }
+    return .None
+}
+
+export fn Sum[T: Num](values: [T], initial: T) -> T {
+    var total = initial
+    for value in values { total += value }
+    return total
+}
+
+export fn Reversed[T](values: [T]) -> [T] {
+    var out: [T] = []
+    var i = len(values) - 1
+    while i >= 0 {
+        out.append(values[i])
+        i -= 1
+    }
+    return out
+}
+
+export fn Slice[T](values: [T], start: int, end: int) -> [T] {
+    assert(0 <= start && start <= end && end <= len(values), "slice bounds out of range")
+    var out: [T] = []
+    var i = start
+    while i < end {
+        out.append(values[i])
+        i += 1
+    }
+    return out
+}
+
+export fn Concat[T](first: [T], second: [T]) -> [T] {
+    var out = first
+    for value in second { out.append(value) }
+    return out
+}
+
+// Stable merge sort by a strict "comes before" test.
+export fn SortedBy[T](values: [T], less: fn(T, T) -> bool) -> [T] {
+    if len(values) <= 1 { return values }
+    let middle = len(values) / 2
+    let left = SortedBy(Slice(values, 0, middle), less)
+    let right = SortedBy(Slice(values, middle, len(values)), less)
+    var out: [T] = []
+    var i = 0
+    var j = 0
+    while i < len(left) && j < len(right) {
+        if less(right[j], left[i]) {
+            out.append(right[j])
+            j += 1
+        } else {
+            out.append(left[i])
+            i += 1
+        }
+    }
+    while i < len(left) { out.append(left[i]); i += 1 }
+    while j < len(right) { out.append(right[j]); j += 1 }
+    return out
+}
+
+export fn Sorted[T: Ord](values: [T]) -> [T] = SortedBy(values, fn(a, b) = a < b)
+
+export fn GroupBy[T, K: Eq](values: [T], key: fn(T) -> K) -> map[K, [T]] {
+    var groups = map[K, [T]]{}
+    for value in values {
+        let k = key(value)
+        if groups.has(k) {
+            groups[k].append(value)
+        } else {
+            groups[k] = [value]
+        }
+    }
+    return groups
+}

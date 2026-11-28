@@ -1,0 +1,80 @@
+// What a view returns. A Scene only describes what to draw; the host renders it.
+// Lengths are in world units. Marks with the same key are interpolated between ticks.
+
+export record Color { r: int, g: int, b: int }
+
+export enum Corner { TopLeft, TopRight, BottomLeft, BottomRight }
+
+export enum Camera {
+    Top(center: Point3, height: float64),
+    Orbit(target: Point3, distance: float64, yaw: float64, pitch: float64)
+}
+
+export enum Shape {
+    Dot(radius: float64),
+    Box(size: Vec3),
+    Capsule(radius: float64, length: float64),
+    Line(to: Point3, width: float64),
+    Sprite(name: string, scale: float64),
+    Glyph(text: string, size: float64)
+}
+
+export record Style {
+    fill: Color,
+    stroke: Option[Color] = .None,
+    glow: float64 = 0.0,
+    opacity: float64 = 1.0
+}
+
+export record Mark {
+    key: string,
+    at: Point3,
+    heading: Option[Vec3] = .None,
+    shape: Shape,
+    style: Style
+}
+
+export record Label { text: string, corner: Corner = .TopLeft, size: int = 14 }
+
+// One-off visual effects; they never change the world.
+export enum Effect {
+    Burst(at: Point3, color: Color, count: int),
+    Pulse(key: string),
+    Ring(at: Point3, color: Color)
+}
+
+export record Scene {
+    camera: Camera,
+    background: Color,
+    marks: [Mark],
+    labels: [Label] = [],
+    effects: [Effect] = []
+}
+
+export fn Rgb(r: int, g: int, b: int) -> Color {
+    assert(0 <= r && r <= 255 && 0 <= g && g <= 255 && 0 <= b && b <= 255, "Rgb components must be 0-255")
+    return Color{r, g, b}
+}
+
+// Hue in degrees; saturation and lightness from 0 to 1.
+export fn Hsl(h: float64, s: float64, l: float64) -> Color {
+    let hue = h - floor(h / 360.0) * 360.0
+    let c = (1.0 - abs(2.0 * clamp(l, 0.0, 1.0) - 1.0)) * clamp(s, 0.0, 1.0)
+    let x = c * (1.0 - abs(hue / 60.0 - 2.0 * floor(hue / 120.0) - 1.0))
+    let m = clamp(l, 0.0, 1.0) - c / 2.0
+    let rgb = match int(hue / 60.0) {
+        0 => [c, x, 0.0],
+        1 => [x, c, 0.0],
+        2 => [0.0, c, x],
+        3 => [0.0, x, c],
+        4 => [x, 0.0, c],
+        _ => [c, 0.0, x]
+    }
+    return Color{r: Channel(rgb[0] + m), g: Channel(rgb[1] + m), b: Channel(rgb[2] + m)}
+}
+
+fn Channel(v: float64) -> int = clamp(int(round(v * 255.0)), 0, 255)
+
+export fn Glow(color: Color) -> Style = Style{fill: color, glow: 0.6}
+
+export fn Flat(color: Color) -> Style = Style{fill: color}
