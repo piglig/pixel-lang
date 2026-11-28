@@ -11,6 +11,8 @@ usage:
   pixel pack <project-dir> -o <cartridge.png> [--sign-key <key-file>]
   pixel unpack <cartridge.png> -o <empty-dir>
   pixel check <project-dir | cartridge.png>
+  pixel run <project-dir | cartridge.png> [--ticks N]      print each tick's output (default 20 ticks)
+  pixel scene <project-dir | cartridge.png> [--ticks N]    print the view's Scene (default: the cover tick)
   pixel inspect <cartridge.png>
   pixel verify <cartridge.png>
   pixel keygen -o <key-file>
@@ -61,6 +63,7 @@ struct Args {
     positional: Vec<String>,
     output: Option<PathBuf>,
     sign_key: Option<PathBuf>,
+    ticks: Option<u64>,
 }
 
 fn parse(args: &[String]) -> Result<Args, Failure> {
@@ -68,6 +71,7 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
         positional: vec![],
         output: None,
         sign_key: None,
+        ticks: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -79,6 +83,14 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
         match a.as_str() {
             "-o" | "--output" => out.output = Some(value(a)?),
             "--sign-key" => out.sign_key = Some(value(a)?),
+            "--ticks" => {
+                let v = value(a)?;
+                out.ticks = Some(
+                    v.to_string_lossy()
+                        .parse()
+                        .map_err(|_| Failure::Usage("--ticks needs a whole number".into()))?,
+                );
+            }
             s if s.starts_with('-') => return Err(Failure::Usage(format!("unknown option {s}"))),
             s => out.positional.push(s.to_string()),
         }
@@ -106,6 +118,8 @@ fn run(args: &[String]) -> Result<ExitCode, Failure> {
         "pack" => pack(&one(&a)?, &output(&a)?, a.sign_key.as_deref()),
         "unpack" => unpack(&one(&a)?, &output(&a)?),
         "check" => check(&one(&a)?),
+        "run" => run_world(&one(&a)?, a.ticks.unwrap_or(20), false),
+        "scene" => run_world(&one(&a)?, a.ticks.unwrap_or(u64::MAX), true),
         "inspect" => inspect(&one(&a)?),
         "verify" => verify(&one(&a)?),
         "keygen" => keygen(&output(&a)?),
@@ -160,12 +174,63 @@ fn check_sources(cart: &Cartridge) -> Result<(), Failure> {
     }
 }
 
-fn check(path: &Path) -> Result<ExitCode, Failure> {
-    let cart = if path.is_dir() {
-        load_project(path)?
+fn load_any(path: &Path) -> Result<Cartridge, Failure> {
+    if path.is_dir() {
+        load_project(path)
     } else {
-        pxc::load(&fs::read(path).map_err(io(path))?)?.cartridge
+        Ok(pxc::load(&fs::read(path).map_err(io(path))?)?.cartridge)
+    }
+}
+
+fn texts(archive: &Archive) -> std::collections::BTreeMap<String, String> {
+    archive
+        .files()
+        .map(|(p, d)| (p.to_string(), String::from_utf8_lossy(d).into_owned()))
+        .collect()
+}
+
+/// Runs the cartridge's flow, printing outputs (`run`) or the view's final Scene (`scene`).
+fn run_world(path: &Path, ticks: u64, scene: bool) -> Result<ExitCode, Failure> {
+    let cart = load_any(path)?;
+    check_sources(&cart)?;
+    let m = &cart.manifest;
+    let program = std::rc::Rc::new(pxvm::build(&texts(&cart.sources)).map_err(Failure::Other)?);
+    let fault = |f: pxvm::Fault| Failure::Other(f.render(&program));
+    let mut world = pxvm::World::new(
+        program.clone(),
+        &m.entry,
+        &m.flow,
+        m.seed,
+        texts(&cart.inputs),
+    )
+    .map_err(fault)?;
+    let ticks = if scene && ticks == u64::MAX {
+        m.cover.tick
+    } else {
+        ticks
     };
+    if scene && m.view.is_none() {
+        return Err(Failure::Other("the manifest names no view".into()));
+    }
+    for _ in 0..ticks {
+        let tick = world.tick();
+        let out = world.step_idle().map_err(fault)?;
+        for line in world.take_log() {
+            println!("log  {line}");
+        }
+        if !scene {
+            println!("tick {tick}: {}", program.show(&out));
+        }
+    }
+    if let (true, Some(view)) = (scene, &m.view) {
+        let s = world.view(&m.entry, view).map_err(fault)?;
+        println!("{}", program.show(&s));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn check(path: &Path) -> Result<ExitCode, Failure> {
+    let cart = load_any(path)?;
     check_sources(&cart)?;
     println!("ok: {} source file(s)", cart.sources.len());
     Ok(ExitCode::SUCCESS)

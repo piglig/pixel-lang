@@ -159,3 +159,12 @@ view 的第一个参数是某个 flow 的 `State`，可选的第二个参数是�
 ## 诊断
 
 每条诊断都带有稳定的代码，如 `type.mismatch`、`match.exhaustive`、`flow.next`，以及文件、行和列。用 `pixel check <项目目录或卡带>` 检查；`pixel pack` 打包前会自动检查。
+
+## 执行
+
+实现：`crates/pxvm`。编译器把检查过的程序翻译成栈式字节码，虚拟机逐 tick 运行。用 `pixel run` 打印每个 tick 的输出，用 `pixel scene` 打印 view 生成的 Scene。
+
+- **时序**：`output` 报告本 tick 的值；`next` 设置的状态从下一个 tick 起生效。宿主依次调用初始化（tick 0 之前，求值全部 `state`），然后每个 tick 调用一次 `step`。
+- **故障**：下列情况会让本次 step 失败，世界状态保持不变，并报告源码位置和调用栈：整数溢出、除以零、浮点结果不是有限值、下标越界、map 中没有该键、`require` 找不到对象、重复插入同一个键、删除仍有连接的实体、`assert` 不成立、调用嵌套超过 2000 层、超出指令预算（默认每次调用 2 亿条）。
+- **值语义的代价**：数组、map、记录和 Space 共享存储，写入时才复制。`x = x.update(...)`、`xs.append(v)`、`a.b[i] = v` 这类写法会直接原地修改，不复制整个值。
+- **确定性**：`sin`、`cos`、`exp`、`ln`、`atan2` 用纯 Rust 实现，不调用系统数学库；`Rng` 使用 splitmix64；浮点数按最短往返格式打印。

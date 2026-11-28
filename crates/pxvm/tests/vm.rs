@@ -1,0 +1,522 @@
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use pxvm::{Program, World};
+
+fn files(src: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([("main.pxl".to_string(), src.to_string())])
+}
+
+fn world(src: &str) -> World {
+    let program = pxvm::build(&files(src)).unwrap_or_else(|e| panic!("{e}"));
+    World::new(Rc::new(program), "main.pxl", "T", 42, BTreeMap::new())
+        .unwrap_or_else(|f| panic!("{f:?}"))
+}
+
+/// Evaluates `expr` of type `ty` inside a one-tick flow; `decls` go before it.
+fn eval_with(decls: &str, ty: &str, expr: &str) -> Result<String, String> {
+    let src = format!("{decls}\nflow T() step() -> {ty} {{\n    output {expr}\n}}\n");
+    let program = Rc::new(pxvm::build(&files(&src)).map_err(|e| format!("build: {e}"))?);
+    let mut w = World::new(program.clone(), "main.pxl", "T", 42, BTreeMap::new())
+        .map_err(|f| f.render(&program))?;
+    let out = w.step_idle().map_err(|f| f.render(&program))?;
+    Ok(program.show(&out))
+}
+
+fn eval(ty: &str, expr: &str) -> String {
+    eval_with("", ty, expr).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn run(decls: &str, ty: &str, expr: &str) -> String {
+    eval_with(decls, ty, expr).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn fault(decls: &str, ty: &str, expr: &str) -> String {
+    match eval_with(decls, ty, expr) {
+        Ok(v) => panic!("expected a fault, got {v}"),
+        Err(e) => {
+            assert!(!e.starts_with("build:"), "{e}");
+            e
+        }
+    }
+}
+
+fn example(name: &str) -> BTreeMap<String, String> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(name)
+        .join("src");
+    std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| {
+            let p = e.unwrap().path();
+            (
+                p.file_name().unwrap().to_string_lossy().into_owned(),
+                std::fs::read_to_string(&p).unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn example_world(name: &str, flow: &str) -> World {
+    let program = Rc::new(pxvm::build(&example(name)).unwrap_or_else(|e| panic!("{e}")));
+    World::new(program, "main.pxl", flow, 7, BTreeMap::new()).unwrap_or_else(|f| panic!("{f:?}"))
+}
+
+fn outputs(w: &mut World, n: usize) -> Vec<String> {
+    (0..n)
+        .map(|_| {
+            let v = w
+                .step_idle()
+                .unwrap_or_else(|f| panic!("{}", f.render(w.program())));
+            w.program().show(&v)
+        })
+        .collect()
+}
+
+// ---- arithmetic and values ----
+
+#[test]
+fn numbers() {
+    assert_eq!(eval("int", "1 + 2 * 3 - 4"), "3");
+    assert_eq!(
+        eval("[int]", "[7 / 2, -7 / 2, -7 % 2, 7 % -2]"),
+        "[3, -3, -1, 1]"
+    );
+    assert_eq!(eval("float64", "0.1 + 0.2"), "0.30000000000000004");
+    assert_eq!(
+        eval("[float64]", "[1.0 / 4.0, 2.0, -0.5, 1e21]"),
+        "[0.25, 2.0, -0.5, 1e21]"
+    );
+    assert_eq!(
+        eval(
+            "[int]",
+            "[int(2.9), int(-2.9), abs(-3), min(2, 1), max(2, 9), clamp(15, 0, 10)]"
+        ),
+        "[2, -2, 3, 1, 9, 10]"
+    );
+    assert_eq!(
+        eval("float64", "sqrt(16.0) + floor(1.5) + round(2.5)"),
+        "8.0"
+    );
+    assert!(fault("", "int", "9223372036854775807 + 1").contains("integer overflow"));
+    assert!(fault("", "int", "1 / (2 - 2)").contains("division by zero"));
+    assert!(fault("", "float64", "1.0 / 0.0").contains("not finite"));
+    assert!(fault("", "float64", "ln(0.0)").contains("not finite"));
+    assert!(fault("", "int", "int(1e300)").contains("does not fit"));
+}
+
+#[test]
+fn strings_and_conversions() {
+    assert_eq!(eval("string", "\"pixel\" + \"lang\""), "\"pixellang\"");
+    assert_eq!(eval("int", "len(\"héllo\")"), "5");
+    assert_eq!(
+        eval(
+            "[string]",
+            "[string(1), string(1.0), string(2.5), string(true)]"
+        ),
+        "[\"1\", \"1.0\", \"2.5\", \"true\"]"
+    );
+    assert_eq!(
+        eval("[string]", "split(\"a,b,,c\", \",\")"),
+        "[\"a\", \"b\", \"\", \"c\"]"
+    );
+    assert_eq!(
+        eval("[Option[int]]", "[parseInt(\" 42 \"), parseInt(\"x\")]"),
+        "[Some(42), None]"
+    );
+    assert_eq!(eval("Option[float64]", "parseFloat(\"inf\")"), "None");
+    assert_eq!(
+        eval("bool", "\"apple\" < \"banana\" && \"b\" > \"a\""),
+        "true"
+    );
+}
+
+#[test]
+fn logic_short_circuits() {
+    assert_eq!(eval("bool", "false && 1 / 0 == 0"), "false");
+    assert_eq!(eval("bool", "true || 1 / 0 == 0"), "true");
+    assert_eq!(eval("bool", "!(1 < 2) || 3 >= 3"), "true");
+}
+
+#[test]
+fn value_semantics() {
+    let decls = "fn F() -> [int] {\n var a = [1, 2]\n var b = a\n b[0] = 9\n b.append(3)\n return [a[0], len(a), b[0], len(b)]\n}";
+    assert_eq!(run(decls, "[int]", "F()"), "[1, 2, 9, 3]");
+    let decls = "record R { xs: [int], n: int = 7 }
+fn F() -> [int] {
+ var r = R{xs: [1]}
+ let saved = r
+ r.xs.append(2)
+ r.xs[0] = 5
+ r.n += 1
+ return [len(saved.xs), saved.xs[0], r.xs[0], r.xs[1], len(r.xs), r.n]
+}";
+    assert_eq!(run(decls, "[int]", "F()"), "[1, 1, 5, 2, 2, 8]");
+}
+
+#[test]
+fn records_with_and_defaults() {
+    let decls = "record R { a: int, b: string = \"x\" }\nfn F() -> [R] {\n var r = R{a: 1}\n let saved = r\n r.a += 10\n return [saved, r, r with {b: \"y\"}]\n}";
+    assert_eq!(
+        run(decls, "[R]", "F()"),
+        "[R{a: 1, b: \"x\"}, R{a: 11, b: \"x\"}, R{a: 11, b: \"y\"}]"
+    );
+}
+
+#[test]
+fn nested_places() {
+    let decls = "record Bag { items: map[string, [int]] }\nfn F() -> Bag {\n var b = Bag{items: map[string, [int]]{}}\n b.items[\"x\"] = [1]\n b.items[\"x\"].append(2)\n b.items[\"x\"][0] += 40\n b.items[\"y\"] = []\n return b\n}";
+    assert_eq!(
+        run(decls, "Bag", "F()"),
+        "Bag{items: map{\"x\": [41, 2], \"y\": []}}"
+    );
+    // The target's index and the right side both read xs before it is written.
+    let decls = "fn F() -> [int] {\n var xs = [1, 2, 3]\n xs[len(xs) - 1] = xs[0] + xs[2] * 10\n return xs\n}";
+    assert_eq!(run(decls, "[int]", "F()"), "[1, 2, 31]");
+}
+
+#[test]
+fn self_update_does_not_alias() {
+    // `xs = Grow(xs)` moves xs; reading it again inside the call must not see a hole.
+    let decls = "fn Grow(xs: [int]) -> [int] {\n var out = xs\n out.append(len(xs))\n return out\n}\nfn F() -> [int] {\n var xs = [5]\n xs = Grow(xs)\n xs = Grow(xs)\n return xs\n}";
+    assert_eq!(run(decls, "[int]", "F()"), "[5, 1, 2]");
+    let decls = "fn F() -> [int] {\n var xs = [1]\n xs = xs + []\n return xs\n}";
+    let _ = decls;
+}
+
+#[test]
+fn maps_keep_insertion_order() {
+    let decls = "record K { x: int }\nfn F() -> [string] {\n var m = map[string, int]{\"b\": 1, \"a\": 2}\n m[\"c\"] = 3\n m[\"b\"] = 4\n m.remove(\"a\")\n var out: [string] = []\n for k, v in m { out.append(k + string(v)) }\n let rec = map[K, string]{K{x: 1}: \"one\"}\n out.append(rec[K{x: 1}])\n return out\n}";
+    assert_eq!(run(decls, "[string]", "F()"), "[\"b4\", \"c3\", \"one\"]");
+    assert!(fault("", "int", "map[string, int]{}[\"nope\"]").contains("no such key"));
+    assert!(fault("", "map[int, int]", "map[int, int]{1: 1, 1: 2}").contains("same key twice"));
+}
+
+#[test]
+fn control_flow() {
+    let decls = "fn F() -> [int] {\n var out: [int] = []\n var i = 0\n while true {\n  i += 1\n  if i % 2 == 0 { continue }\n  if i > 7 { break }\n  out.append(i)\n }\n for j, v in [10, 20] { out.append(j * 100 + v) }\n return out\n}";
+    assert_eq!(run(decls, "[int]", "F()"), "[1, 3, 5, 7, 10, 120]");
+}
+
+#[test]
+fn enums_and_matching() {
+    let decls = "enum Shape { Dot, Circle(r: int), Pair(a: Shape, b: Shape) }\nfn Size(s: Shape) -> int = match s {\n .Dot => 0,\n .Circle(r) if r > 10 => 100,\n .Circle(r) => r,\n .Pair(.Circle(a), b) => a + Size(b),\n .Pair(_, b) => Size(b)\n}\nfn G(a: bool, b: Option[int]) -> int = match (a, b) { (true, .Some(x)) => x, (false, _) => -1, (_, .None) => 0 }";
+    assert_eq!(run(decls, "[int]", "[Size(.Dot), Size(.Circle(4)), Size(.Circle(40)), Size(.Pair(.Circle(2), .Circle(3))), Size(Shape.Pair(.Dot, .Circle(5)))]"), "[0, 4, 100, 5, 5]");
+    assert_eq!(
+        run(
+            decls,
+            "[int]",
+            "[G(true, .Some(7)), G(false, .Some(7)), G(true, .None)]"
+        ),
+        "[7, -1, 0]"
+    );
+    assert_eq!(
+        run(decls, "Shape", "Shape.Pair(.Dot, .Circle(1))"),
+        "Pair(Dot, Circle(1))"
+    );
+    let decls = "fn Name(n: int) -> string = match n { 1 => \"one\", -2 => \"minus two\", _ => \"many\" }\nfn W(s: string) -> int = match s { \"a\" => 1, _ => 0 }";
+    assert_eq!(
+        run(
+            decls,
+            "[string]",
+            "[Name(1), Name(-2), Name(5), string(W(\"a\") + W(\"b\"))]"
+        ),
+        "[\"one\", \"minus two\", \"many\", \"1\"]"
+    );
+}
+
+#[test]
+fn try_operator() {
+    let decls = "fn Half(n: int) -> Result[int, string] {\n if n % 2 != 0 { return .Err(\"odd \" + string(n)) }\n return .Ok(n / 2)\n}\nfn Quarter(n: int) -> Result[int, string] {\n let h = Half(n)?\n return Half(h)\n}\nfn First(xs: [int]) -> Option[int] { if len(xs) == 0 { return .None }\n return .Some(xs[0]) }\nfn Twice(xs: [int]) -> Option[int] = .Some(First(xs)? * 2)";
+    assert_eq!(
+        run(
+            decls,
+            "[Result[int, string]]",
+            "[Quarter(8), Quarter(6), Quarter(3)]"
+        ),
+        "[Ok(2), Err(\"odd 3\"), Err(\"odd 3\")]"
+    );
+    assert_eq!(
+        run(decls, "[Option[int]]", "[Twice([4]), Twice([])]"),
+        "[Some(8), None]"
+    );
+}
+
+#[test]
+fn closures_capture_values() {
+    let decls = "fn Adder(n: int) -> fn(int) -> int = fn(x) = x + n\nfn F() -> [int] {\n var k = 1\n let f = fn(x: int) = x + k\n k = 50\n let g = Adder(10)\n let nested = fn(a: int) -> int {\n  let inner = fn(b: int) = a + b + k\n  return inner(1)\n }\n return [f(1), g(5), nested(100)]\n}";
+    assert_eq!(run(decls, "[int]", "F()"), "[2, 15, 151]");
+}
+
+#[test]
+fn standard_collections() {
+    let decls = "import \"std/collections.pxl\" as c\nrecord P { name: string, age: int }";
+    assert_eq!(
+        run(decls, "[int]", "c.Sorted([5, 3, 9, 1, 3])"),
+        "[1, 3, 3, 5, 9]"
+    );
+    assert_eq!(
+        run(
+            decls,
+            "[string]",
+            "c.Map(c.Filter([1, 2, 3, 4], fn(x) = x % 2 == 0), fn(x) = \"n\" + string(x))"
+        ),
+        "[\"n2\", \"n4\"]"
+    );
+    assert_eq!(
+        run(decls, "int", "c.Fold([1, 2, 3], 10, fn(acc, x) = acc + x)"),
+        "16"
+    );
+    assert_eq!(run(decls, "[string]", "c.Map(c.SortedBy([P{name: \"a\", age: 3}, P{name: \"b\", age: 1}, P{name: \"c\", age: 3}], fn(x, y) = x.age < y.age), fn(p) = p.name)"), "[\"b\", \"a\", \"c\"]");
+    assert_eq!(
+        run(
+            decls,
+            "map[bool, [int]]",
+            "c.GroupBy([1, 2, 3, 4, 5], fn(x) = x > 2)"
+        ),
+        "map{false: [1, 2], true: [3, 4, 5]}"
+    );
+    assert_eq!(
+        run(
+            decls,
+            "[Option[int]]",
+            "[c.IndexOf([4, 5], 5), c.Find([1, 2], fn(x) = x > 5)]"
+        ),
+        "[Some(1), None]"
+    );
+    assert_eq!(run(decls, "float64", "c.Sum([0.5, 1.5], 0.0)"), "2.0");
+}
+
+#[test]
+fn recursion_and_limits() {
+    let decls = "fn Fib(n: int) -> int { if n < 2 { return n }\n return Fib(n - 1) + Fib(n - 2) }\nfn Down(n: int) -> int { if n == 0 { return 0 }\n return Down(n - 1) }\nfn Spin() -> int { var i = 0\n while true { i += 1 }\n return i }";
+    assert_eq!(run(decls, "int", "Fib(20)"), "6765");
+    assert!(fault(decls, "int", "Down(100000)").contains("nested deeper"));
+    let src = format!("{decls}\nflow T() step() -> int {{\n output Spin()\n}}");
+    let program = Rc::new(pxvm::build(&files(&src)).unwrap());
+    let mut w = World::new(program, "main.pxl", "T", 1, BTreeMap::new()).unwrap();
+    w.budget = 1_000_000;
+    assert!(w.step_idle().unwrap_err().message.contains("budget"));
+}
+
+#[test]
+fn faults_point_at_source() {
+    let e = fault(
+        "fn F(xs: [int]) -> int {\n    return xs[5]\n}",
+        "int",
+        "F([1])",
+    );
+    assert!(
+        e.starts_with("main.pxl:2:12: fault: index 5 is out of bounds for length 1"),
+        "{e}"
+    );
+    assert!(e.contains("in F"), "{e}");
+    let e = fault(
+        "fn F() -> int {\n assert(1 > 2, \"one is not big\")\n return 0\n}",
+        "int",
+        "F()",
+    );
+    assert!(e.contains("assertion failed: one is not big"), "{e}");
+}
+
+// ---- space ----
+
+#[test]
+fn space_operations() {
+    let decls = "fn S() -> Space[string, int] {\n let o = Point3{x: 0.0, y: 0.0, z: 0.0}\n var s = Space::[string, int]()\n s = s.insert(\"a\", o, \"A\")\n s = s.insert(\"b\", o + Vec3{x: 1.0, y: 0.0, z: 0.0}, \"B\")\n s = s.insert(\"c\", o + Vec3{x: 5.0, y: 0.0, z: 0.0}, \"C\")\n s = s.connect(\"ab\", s.entityId(\"a\"), s.entityId(\"b\"), 7)\n return s\n}";
+    assert_eq!(run(decls, "[string]", "[S().require(S().entityId(\"b\")).payload, string(len(S().neighbors(S().entityId(\"a\"), 1.0))), string(S().outgoing(S().entityId(\"a\"))[0].payload)]"), "[\"B\", \"1\", \"7\"]");
+    assert_eq!(run(decls, "[int]", "[S().size(), S().linkCount(), S().disconnect(S().linkId(\"ab\")).linkCount(), S().disconnect(S().linkId(\"ab\")).remove(S().entityId(\"a\")).size()]"), "[3, 1, 0, 2]");
+    assert_eq!(run(decls, "float64", "S().move(S().entityId(\"c\"), Point3{x: 0.0, y: 3.0, z: 4.0}).require(S().entityId(\"c\")).position.distance(Point3{x: 0.0, y: 0.0, z: 0.0})"), "5.0");
+    assert_eq!(
+        run(
+            decls,
+            "Option[Entity[string]]",
+            "S().get(S().entityId(\"zz\"))"
+        ),
+        "None"
+    );
+    assert!(fault(
+        decls,
+        "int",
+        "S().insert(\"a\", Point3{x: 0.0, y: 0.0, z: 0.0}, \"again\").size()"
+    )
+    .contains("already exists"));
+    assert!(
+        fault(decls, "int", "S().remove(S().entityId(\"a\")).size()").contains("still has links")
+    );
+    assert!(fault(
+        decls,
+        "int",
+        "S().move(S().entityId(\"nope\"), Point3{x: 0.0, y: 0.0, z: 0.0}).size()"
+    )
+    .contains("no entity"));
+}
+
+#[test]
+fn snapshots_are_independent() {
+    let decls = "fn F() -> [int] {\n var s = Space::[int, int]().insert(\"a\", Point3{x: 0.0, y: 0.0, z: 0.0}, 1)\n let before = s\n s = s.setPayload(s.entityId(\"a\"), 2)\n return [before.require(before.entityId(\"a\")).payload, s.require(s.entityId(\"a\")).payload]\n}";
+    assert_eq!(run(decls, "[int]", "F()"), "[1, 2]");
+}
+
+#[test]
+fn vectors() {
+    assert_eq!(
+        eval(
+            "Vec3",
+            "(Point3{x: 1.0, y: 2.0, z: 3.0} - Point3{x: 1.0, y: 0.0, z: 0.0}) * 2.0"
+        ),
+        "Vec3{x: 0.0, y: 4.0, z: 6.0}"
+    );
+    assert_eq!(
+        eval("float64", "Vec3{x: 3.0, y: 4.0, z: 0.0}.length()"),
+        "5.0"
+    );
+    assert_eq!(
+        eval("Vec3", "Vec3{x: 0.0, y: 0.0, z: 2.0}.normalized()"),
+        "Vec3{x: 0.0, y: 0.0, z: 1.0}"
+    );
+    assert_eq!(
+        eval("Point3", "Point3{x: 1.0, y: 1.0, z: 1.0} with {y: 9.0}"),
+        "Point3{x: 1.0, y: 9.0, z: 1.0}"
+    );
+    assert!(fault("", "Vec3", "Vec3{x: 0.0, y: 0.0, z: 0.0}.normalized()").contains("zero-length"));
+}
+
+// ---- flows, determinism and the host ----
+
+#[test]
+fn flow_state_advances_and_faults_roll_back() {
+    let mut w = world("flow T() step(n: Option[int]) -> int {\n state total = 0\n let add = match n { .Some(x) => x, .None => 1 }\n assert(add >= 0, \"negative\")\n next total = total + add + tick\n output total\n}");
+    // `output` reports this tick's state; `next` takes effect from the following tick.
+    assert_eq!(outputs(&mut w, 3), ["0", "1", "3"]);
+    let p = w.program().show(w.state());
+    assert_eq!(p, "T.State{total: 6}");
+    assert!(w
+        .step(vec![pxvm::Value::some(pxvm::Value::Int(-5))])
+        .is_err());
+    assert_eq!(w.tick(), 3);
+    assert_eq!(w.program().show(w.state()), "T.State{total: 6}");
+    let out = w
+        .step(vec![pxvm::Value::some(pxvm::Value::Int(10))])
+        .unwrap();
+    assert_eq!(w.program().show(&out), "6");
+    assert_eq!(w.program().show(w.state()), "T.State{total: 19}");
+}
+
+#[test]
+fn rng_seed_and_log_are_deterministic() {
+    let src = "flow T() step() -> [int] {\n state rng = Rng(seed())\n var r = rng\n let a = r.int(0, 10)\n let b = r.int(-5, 5)\n log(\"drew \" + string(a))\n assert(r.float() < 1.0, \"float in [0, 1)\")\n next rng = r\n output [a, b]\n}";
+    let run_once = || {
+        let mut w = world(src);
+        let outs = outputs(&mut w, 50);
+        (outs, w.take_log())
+    };
+    let (a, log_a) = run_once();
+    let (b, log_b) = run_once();
+    assert_eq!(a, b);
+    assert_eq!(log_a, log_b);
+    assert_eq!(log_a.len(), 50);
+    assert!(log_a[0].starts_with("tick 0: drew "));
+    let distinct: std::collections::BTreeSet<&String> = a.iter().collect();
+    assert!(distinct.len() > 10, "the generator should vary: {a:?}");
+}
+
+#[test]
+fn inputs_are_readable() {
+    let src = "flow T() step() -> [int] {\n state xs = Parse()\n output xs\n}\nfn Parse() -> [int] {\n var out: [int] = []\n match inputText(\"data.csv\") {\n  .Some(text) => { for part in split(trim(text), \",\") { match parseInt(part) { .Some(n) => { out.append(n) }, .None => {} } } },\n  .None => {}\n }\n return out\n}";
+    let program = Rc::new(pxvm::build(&files(src)).unwrap());
+    let inputs = BTreeMap::from([("data.csv".to_string(), "4,5,x,6\n".to_string())]);
+    let mut w = World::new(program.clone(), "main.pxl", "T", 0, inputs).unwrap();
+    assert_eq!(program.show(&w.step_idle().unwrap()), "[4, 5, 6]");
+}
+
+// ---- examples ----
+
+#[test]
+fn routes_converge_then_reroute() {
+    let mut w = example_world("routes", "Routes");
+    assert_eq!(
+        outputs(&mut w, 5),
+        [
+            "[0, 5, 20, -1]",
+            "[0, 5, 7, 21]",
+            "[0, 5, 7, 8]",
+            "[0, 5, 7, 1]",
+            "[0, 5, 7, 1]"
+        ]
+    );
+}
+
+#[test]
+fn neighbors_follow_the_visitor() {
+    let mut w = example_world("neighbors", "Neighbors");
+    let outs = outputs(&mut w, 80);
+    let seen: Vec<usize> = (0..80).filter(|&t| outs[t] == "1").collect();
+    assert_eq!(seen, (0..=20).collect::<Vec<_>>());
+}
+
+#[test]
+fn orders_expire_at_tick_60() {
+    let mut w = example_world("orders", "Order");
+    let outs = outputs(&mut w, 62);
+    assert!(outs[59].contains("status: AwaitingPayment"), "{}", outs[59]);
+    assert!(outs[60].contains("status: Expired"), "{}", outs[60]);
+    assert!(outs[61].contains("outcome: Ok(Expired)"), "{}", outs[61]);
+}
+
+#[test]
+fn elevator_moves_and_draws() {
+    let program = Rc::new(pxvm::build(&example("elevator")).unwrap());
+    let mut w = World::new(program.clone(), "main.pxl", "Elevator", 1, BTreeMap::new()).unwrap();
+    assert!(w
+        .view("main.pxl", "ElevatorView")
+        .unwrap_err()
+        .message
+        .contains("step the world first"));
+    // Idle ticks: the doors are open at floor 0 and the cabin stays put.
+    let outs = outputs(&mut w, 3);
+    assert!(
+        outs[0].starts_with("Ok(View{status: Status{floor: 0, target: 0, doorsOpen: true}"),
+        "{}",
+        outs[0]
+    );
+    let scene = program.show(&w.view("main.pxl", "ElevatorView").unwrap());
+    assert!(
+        scene.starts_with("Scene{camera: Orbit(Point3{x: 0.0, y: 4.5, z: 0.0}, 18.0, 0.0, 0.0)"),
+        "{scene}"
+    );
+    assert!(scene.contains("key: \"cabin\""), "{scene}");
+    assert!(
+        scene.contains("labels: [Label{text: \"floor 0\""),
+        "{scene}"
+    );
+}
+
+#[test]
+fn tidepool_is_deterministic_and_draws_every_fish() {
+    let render = || {
+        let mut w = example_world("tidepool", "Pond");
+        let outs = outputs(&mut w, 120);
+        let scene = w.view("main.pxl", "PondView").unwrap();
+        (outs, w.program().show(&scene))
+    };
+    let (outs, scene) = render();
+    assert!(outs.iter().all(|o| o == "24"));
+    assert_eq!(scene.matches("Mark{").count(), 24);
+    assert!(scene.contains("labels: [Label{text: \"fish 24\", corner: TopLeft, size: 14}]"));
+    assert_eq!(
+        render(),
+        (outs, scene),
+        "the same seed must give the same world"
+    );
+}
+
+#[test]
+fn program_shape() {
+    let program: Program = pxvm::build(&example("tidepool")).unwrap();
+    assert_eq!(program.flows.len(), 1);
+    assert_eq!(program.flows[0].states, ["pond", "rng"]);
+    assert_eq!(program.views.len(), 1);
+    assert!(!program.views[0].takes_output);
+}

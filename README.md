@@ -16,8 +16,8 @@ PixelLang is a deterministic language for spatial simulations. Write a world and
 | --- | --- |
 | M1 Cartridge container | Done: `crates/pxc`, `pixel pack / unpack / inspect / verify / keygen` |
 | M2 Language frontend and `view` | Done: `crates/pxl` (parser, type checker, `flow`, `view`), `pixel check` |
-| M2b Bytecode VM | Next |
-| M3 Reference rasterizer and covers | Planned |
+| M2b Bytecode compiler and VM | Done: `crates/pxvm`, `pixel run`, `pixel scene` |
+| M3 Reference rasterizer and covers | Next |
 | M4 Studio player | Planned |
 | M5 Replay and forking | Planned |
 | M6 Web player and gallery | Planned |
@@ -29,6 +29,8 @@ cargo build --release
 target/release/pixel pack my-world -o world.png
 target/release/pixel inspect world.png
 target/release/pixel verify world.png
+target/release/pixel run examples/routes --ticks 5
+target/release/pixel scene examples/tidepool
 target/release/pixel unpack world.png -o recovered
 ```
 
