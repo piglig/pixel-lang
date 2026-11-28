@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/pxc", "crates/pixel"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/piglig/pixel-lang"
+
+[profile.release]
+lto = true
+codegen-units = 1

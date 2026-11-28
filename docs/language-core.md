@@ -1,0 +1,39 @@
+# 语言核心（v2）
+
+PixelLang 是确定性的空间模拟语言：写一个世界和它的规则，打包成卡带，任何人都能原样重放、暂停、回到任意 tick 并分叉。
+
+判断一个特性该不该留，只问一句：它是否让“写一个世界、分享、重放、分叉”这条路径更好？不能的，删掉。
+
+## 保留
+
+| 领域 | 内容 |
+| --- | --- |
+| 模块 | `import "path.pxl" as alias`，显式 `export` |
+| 基本类型 | `int`（64 位，溢出即故障）、`float64`（只允许有限值）、`bool`、`string`（UTF-8） |
+| 复合类型 | `[T]`、`map[K, V]`（按插入顺序迭代）、`record`、带载荷的 `enum`、`Option[T]`、`Result[T, E]`；全部是值语义 |
+| 函数 | 具名函数、表达式函数、匿名函数与闭包、泛型函数与泛型 record/enum，参数类型可推断 |
+| 控制流 | `let` / `var`、`if`、`while`、`for ... in`、`break` / `continue`、带守卫和元组模式的穷尽 `match`、`?` 传播、`with` 更新 |
+| 空间 | `Space`、`EntityId` / `LinkId`、`Entity` / `Link` 快照、`Point3` / `Vec3`；查询与更新：`insert`、`get`、`require`、`move`、`setPayload`、`remove`、`connect`、`disconnect`、`setLinkPayload`、`neighbors`、`outgoing`、`incoming`、`entities`、`links`、`size` |
+| 时间 | `flow`：`state` / `next` / `output` / `step(event)`，按 tick 推进 |
+| 新增 | `view`（见设计文档）、`std/random`（只能由卡带种子派生）、`log`（确定性日志，写进回放） |
+| 标准库 | `std/collections`（`Map`、`Filter`、`Fold`、`Sorted`、`GroupBy` 等） |
+
+## 删除
+
+| 删除项 | 原因 |
+| --- | --- |
+| 语义像素源码编码（v1 PNG 的 token 像素、region / next / child 连接） | 卡带 v2 直接保存源码，画面只做封面 |
+| `json` 类型、`jsonDecode` / `jsonFrom` 及类型化 JSON 规则 | 世界不做数据交换；输入数据通过 `INPT` 以文本读入 |
+| 文件读写内置函数、读写授权根、`bytes` 与 `zlibDecompress` | 卡带只在初始化阶段读取 `INPT`，没有写权限 |
+| `effect fn`、`input()` | 没有外部效果后，这层区分没有意义；输入只来自 flow 事件 |
+| 内置 `Error` 记录（7 个字符串字段） | 由用户自定义错误枚举配合 `Result[T, E]` 表达 |
+| `inout` 参数 | 值语义加上返回新值已经够用，少一套别名规则 |
+| 坐标系泛型 `frame`、`Transform3`、长度单位换算 | 每个 Space 使用一个世界坐标系；`Point3` / `Vec3` 不带 frame 参数 |
+| `std/time`（构造会返回 Result 的 Duration） | 时间就是 tick 序号 |
+| `space.ahead`、`removeCascade` | 前者可由点积写出；后者用 `disconnect` 加 `remove` 表达 |
+| 项目清单、本地依赖包、项目测试框架 | 卡带清单取代项目清单；测试以后再设计成语言内的 `test` 声明 |
+| 完整的 Unicode 大小写与规范化表 | 字符串保留 UTF-8 存储和基本操作 |
+| Studio 调试协议、检查点与事件日志格式 | 由 M5 的回放与分叉重新设计 |
+| 自举编译器、Python 宿主、C 代码生成后端、VS Code 插件 | 整个工具链统一用 Rust 实现，播放器经 WebAssembly 复用同一份运行时 |
+
+`examples/` 中保留的四个空间与状态机示例仍是 v1 语法，作为编译器移植的验收目标。

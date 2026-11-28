@@ -1,0 +1,15 @@
+[package]
+name = "pxc"
+description = "PixelLang cartridge v2 container: PNG cover, label strip and pxCa chunk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+crc32fast = "1"
+ed25519-dalek = "2"
+flate2 = "1"
+png = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"

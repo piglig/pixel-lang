@@ -1,89 +1,28 @@
 name: CI
+
 on:
   push:
-    branches: [main]
+    branches: [main, v2]
   pull_request:
-  workflow_dispatch:
-env:
-  PIXELLANG_NATIVE_BUILD_TIMEOUT: "600"
+
 permissions:
   contents: read
+
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
+
 jobs:
-  regression:
+  test:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            python: '3.11'
-          - os: macos-latest
-            python: '3.13'
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: ${{ matrix.python }}
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: vscode/package-lock.json
-      - run: python -m pip install uv
-      - uses: ./.github/actions/native-toolchain
-      - run: npm --prefix vscode ci
-      - run: uv run python scripts/check_docs.py
-      - run: npm --prefix vscode run check
-      - run: npm --prefix vscode run prepare-runtime
-      - name: Language, generated compiler, bridge and performance regression
-        run: uv run python scripts/verify_preview.py merge --workers 2 --regression-timeout 3600 --output "$RUNNER_TEMP/pixel-merge"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        if: always()
-        with:
-          name: regression-${{ matrix.os }}-python-${{ matrix.python }}
-          path: |
-            ${{ runner.temp }}/pixel-merge
-            ${{ runner.temp }}/pixel-native/status.json
-            ${{ runner.temp }}/pixel-native/manifest.json
-          retention-days: 14
-  distribution:
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.13'
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: vscode/package-lock.json
-      - run: python -m pip install uv
-      - uses: ./.github/actions/native-toolchain
-      - name: Upload native compiler diagnostics
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: distribution-native-diagnostics
-          path: |
-            ${{ runner.temp }}/pixel-native/status.json
-            ${{ runner.temp }}/pixel-native/manifest.json
-          retention-days: 14
-      - run: npm --prefix vscode ci
-      - run: uv run python scripts/build_distribution.py --output "$RUNNER_TEMP/distribution"
-      - run: uv run python tests/clean_install.py "$RUNNER_TEMP"/distribution/*.whl --report "$RUNNER_TEMP/clean-install.json"
-      - name: Real VS Code acceptance
-        run: xvfb-run -a npm --prefix vscode test
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: preview-packages
-          path: |
-            ${{ runner.temp }}/distribution
-            ${{ runner.temp }}/clean-install.json
-          if-no-files-found: error
-          retention-days: 14
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --all --locked

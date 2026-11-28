@@ -1,4 +1,0 @@
-format = 1
-[project]
-name = "Order fulfillment"
-entry = "main.pxl"

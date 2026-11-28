@@ -1,8 +1,0 @@
-node_modules/**
-.test/**
-.vscode-test/**
-scripts/**
-package-lock.json
-**/__pycache__/**
-**/*.pyc
-test/**
