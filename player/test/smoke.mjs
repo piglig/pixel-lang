@@ -1,11 +1,12 @@
 // Headless check of the player: loads player.js (minus the page wiring) and drives the real
-// WebAssembly runtime. Usage: node player/test/smoke.mjs <pxweb.wasm> <cartridge.png>
+// WebAssembly runtime.
+// Usage: node player/test/smoke.mjs <pxweb.wasm> <tidepool.png> [elevator.png [saved.png]]
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const [wasmPath, cartPath] = process.argv.slice(2);
+const [wasmPath, cartPath, eventsCartPath, savePath] = process.argv.slice(2);
 const src = fs.readFileSync(path.join(here, "..", "player.js"), "utf8").replace(/\nmain\(\)\.catch[\s\S]*$/, "\n");
 const api = new Function("PIXEL_WASM", "PIXEL_CART", "atob", src + "\nreturn { Runtime, decodeScene, projector, blendMark, prim, hull };")(
   "", "", (s) => Buffer.from(s, "base64").toString("binary"));
@@ -47,3 +48,33 @@ const again = rt.scene();
 for (const [k, m] of b.marks) if (again.marks.get(k).at.join() !== m.at.join()) fail("seek mismatch");
 if (back.marks.size !== 24) fail("seek scene");
 console.log(`ok: ${a.marks.size} marks, ${stepMs.toFixed(3)} ms per step (debug-free wasm)`);
+
+// Events, forks, comparison and saving, on a cartridge that takes input.
+if (eventsCartPath) {
+  rt.load(new Uint8Array(fs.readFileSync(eventsCartPath)));
+  const info = rt.json("info");
+  const param = info.stepParams[0];
+  if (param.type.k !== "option" || param.type.t.k !== "enum") fail("event schema " + JSON.stringify(param));
+  if (!param.type.t.variants.some((v) => v.name === "Request" && v.fields[0].type.k === "int")) fail("Request(floor: int)");
+  if (info.replayTicks !== 120) fail("replay ticks " + info.replayTicks);
+  rt.call("step");
+  if (rt.sendEvent("Some(.Request(2))") !== "Some(Request(2))") fail("send");
+  try { rt.sendEvent("Some(Fly)"); fail("bad event accepted"); } catch (e) { if (!/no variant Fly/.test(e.message)) fail(e.message); }
+  for (let i = 0; i < 4; i++) rt.call("step");
+  rt.call("output");
+  if (!rt.text().includes("floor: 2, target: 2, doorsOpen: true")) fail("event had no effect: " + rt.text());
+  rt.call("fork");
+  rt.sendEvent("Some(Request(0))");
+  for (let i = 0; i < 3; i++) rt.call("step");
+  const lines = rt.json("timelines");
+  if (lines.active !== 1 || lines.timelines[1].parent.tick !== 5) fail("timelines " + JSON.stringify(lines));
+  const mine = rt.scene(), theirs = rt.scene("compare", 0);
+  const cabin = (s) => [...s.marks.values()].find((m) => m.shape === 1).at[1];
+  if (cabin(mine) === cabin(theirs)) fail("comparison shows no difference");
+  const png = rt.save();
+  if (savePath) fs.writeFileSync(savePath, png);
+  if (png[1] !== 0x50 || png[2] !== 0x4e || png[3] !== 0x47) fail("save is not a PNG");
+  rt.load(png);
+  if (rt.json("info").replayTicks !== 8) fail("saved replay");
+  console.log("ok: events, forks, comparison and saved replays");
+}

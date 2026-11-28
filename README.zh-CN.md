@@ -19,7 +19,7 @@ PixelLang 是确定性的空间模拟语言。写一个世界和它的规则，�
 | M2b 字节码编译器与虚拟机 | 已完成：`crates/pxvm`，`pixel run`、`pixel scene` |
 | M3 参考光栅化器与封面 | 已完成：`crates/pxr`，`pixel pack` 生成封面，`pixel render`，`pixel verify` 复核封面 |
 | M4 播放器 | 浏览器播放器已完成：`crates/pxweb`（WebAssembly 运行时）、`player/`（WebGL2）、`pixel play`。VS Code 面板待做 |
-| M5 回放与分叉 | 计划中 |
+| M5 事件、回放与分叉 | 已完成：事件字面量，带轨迹哈希的 `RPLY`，`pixel run --events/--record`，`pack` 与 `verify` 校验回放，播放器中的时间线、分叉与对比 |
 | M6 网页播放器与画廊 | 计划中 |
 
 ## 试用容器
@@ -50,6 +50,7 @@ target/release/pixel play examples/tidepool
 
 - [语言参考](docs/language.md)
 - [卡带格式 v2](docs/cartridge.md)
+- [事件、回放与分叉](docs/replay.md)
 - [语言核心：保留什么、删除了什么](docs/language-core.md)
 
 ## 许可证

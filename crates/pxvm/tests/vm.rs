@@ -533,3 +533,56 @@ fn snapshots_replay_exactly() {
     outputs(&mut w, 30);
     assert_eq!(w.program().show(w.state()), at40);
 }
+
+// ---- events, literals and digests ----
+
+#[test]
+fn literals_round_trip_through_show() {
+    let src = "enum Cmd { Go(steps: int, why: string), Stop }\nrecord Pos { at: Point3, tags: [string], seen: map[string, bool] }\nflow T() step(c: Option[Cmd], p: Pos, r: Result[float64, Cmd]) -> int {\n output 0\n}";
+    let program = pxvm::build(&files(src)).unwrap();
+    let types = program.flows[0].step_types.clone();
+    let text = "Some(Go(3, \"up \\\"now\\\"\")), Pos{at: Point3{x: 1.0, y: -2.5, z: 1e21}, tags: [\"a\"], seen: map{\"x\": true}}, Err(Stop)";
+    let values = pxvm::literal::parse_args(&program, text, &types).unwrap();
+    let printed = pxvm::literal::print_args(&program, &values);
+    assert_eq!(
+        pxvm::literal::parse_args(&program, &printed, &types).unwrap(),
+        values
+    );
+    // Alternative spellings read the same.
+    let a = pxvm::literal::parse_args(
+        &program,
+        "Some(.Go(3, \"x\")), {tags: [], seen: {}, at: {x: 0, y: 0, z: 0}}, Ok(2)",
+        &types,
+    )
+    .unwrap();
+    assert_eq!(program.show(&a[0]), "Some(Go(3, \"x\"))");
+    assert_eq!(program.show(&a[2]), "Ok(2.0)");
+    for (bad, why) in [
+        ("Some(Fly), Pos{at: Point3{x: 0.0, y: 0.0, z: 0.0}, tags: [], seen: {}}, Ok(1.0)", "no variant Fly"),
+        ("None, Pos{at: Point3{x: 0.0, y: 0.0, z: 0.0}, tags: []}, Ok(1.0)", "missing field seen"),
+        ("None, Pos{at: Point3{x: 0.0, y: 0.0, z: 0.0}, tags: [], seen: {}}, Ok(1.0) extra", "after the last value"),
+        ("Some(Go(1.5, \"x\")), Pos{at: Point3{x: 0.0, y: 0.0, z: 0.0}, tags: [], seen: {}}, Ok(1.0)", "not an int"),
+    ] {
+        let e = pxvm::literal::parse_args(&program, bad, &types).unwrap_err();
+        assert!(e.contains(why), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn state_digests_are_stable_and_sensitive() {
+    let mut a = example_world("tidepool", "Pond");
+    let mut b = example_world("tidepool", "Pond");
+    outputs(&mut a, 20);
+    outputs(&mut b, 20);
+    let (da, db) = (
+        pxvm::value::digest(a.state()),
+        pxvm::value::digest(b.state()),
+    );
+    assert_eq!(da, db);
+    outputs(&mut b, 1);
+    assert_ne!(da, pxvm::value::digest(b.state()));
+    assert_eq!(
+        pxvm::value::digest(&pxvm::Value::Float(0.0)),
+        pxvm::value::digest(&pxvm::Value::Float(-0.0))
+    );
+}

@@ -29,13 +29,17 @@ class Runtime {
     if (code !== 0) throw new Error(this.text());
   }
   json(name, ...args) { this.call(name, ...args); return JSON.parse(this.text()); }
-  load(bytes) {
+  withBytes(name, bytes) {
     const p = this.x.alloc(bytes.length);
     new Uint8Array(this.x.memory.buffer, p, bytes.length).set(bytes);
-    try { this.call("load", p, bytes.length); } finally { this.x.dealloc(p, bytes.length); }
+    try { this.call(name, p, bytes.length); } finally { this.x.dealloc(p, bytes.length); }
   }
-  scene() {
-    this.call("scene");
+  load(bytes) { this.withBytes("load", bytes); }
+  /// Sets the event for the current tick; returns it as the runtime printed it.
+  sendEvent(text) { this.withBytes("send_event", new TextEncoder().encode(text)); return this.text(); }
+  save() { this.call("save"); return this.out(); }
+  scene(name = "scene", ...args) {
+    this.call(name, ...args);
     const words = this.out();
     const text = JSON.parse(this.dec.decode(this.bytes(this.x.out2_ptr, this.x.out2_len)));
     return decodeScene(words.buffer, text);
@@ -260,13 +264,33 @@ function prim(kind, geom, fill, opacity, stroke, glow) {
 
 // ---------- the player ----------
 
+const letter = (i) => String.fromCharCode(65 + i);
+
+/// Builds the literal text of a value from controls, for the simplest types.
+function controlFor(type) {
+  if (type.k === "int" || type.k === "float") {
+    const el = document.createElement("input");
+    el.type = "number"; el.value = "0"; el.step = type.k === "int" ? "1" : "any";
+    return { el, text: () => (type.k === "float" && !/[.e]/i.test(el.value) ? `${el.value || 0}.0` : `${el.value || 0}`) };
+  }
+  if (type.k === "bool") {
+    const el = document.createElement("input");
+    el.type = "checkbox";
+    return { el, text: () => String(el.checked) };
+  }
+  const el = document.createElement("input");
+  el.placeholder = type.k === "string" ? "text" : "value";
+  return { el, text: () => (type.k === "string" ? JSON.stringify(el.value) : el.value) };
+}
+
 class Player {
   constructor(runtime) {
     this.rt = runtime;
     this.gl = new Renderer($("gl"));
     this.text = $("text").getContext("2d");
     this.speed = 1; this.playing = false; this.acc = 0; this.last = performance.now();
-    this.prev = null; this.cur = null; this.born = new Map(); this.gone = new Map();
+    this.prev = null; this.cur = null; this.other = null; this.compareWith = null;
+    this.born = new Map(); this.gone = new Map();
     this.particles = []; this.rings = []; this.pulses = new Map();
     this.maxTick = 0; this.logCount = 0; this.logs = [];
     this.tab = "output"; this.file = 0;
@@ -277,17 +301,23 @@ class Player {
     this.rt.load(bytes);
     this.info = this.rt.json("info");
     this.sources = this.rt.json("sources");
-    this.playing = false; this.acc = 0; this.maxTick = 0; this.logs = []; this.logCount = 0;
-    this.prev = this.cur = null; this.born.clear(); this.gone.clear(); this.particles = []; this.rings = []; this.pulses.clear();
+    this.playing = false; this.acc = 0; this.logs = []; this.logCount = 0;
+    this.prev = this.cur = this.other = null; this.compareWith = null;
+    this.born.clear(); this.gone.clear(); this.particles = []; this.rings = []; this.pulses.clear();
     this.fault(null);
     $("title").textContent = this.info.title;
     $("author").textContent = this.info.author ? "by " + this.info.author : "";
     $("meta").textContent = `${this.info.flow}${this.info.view ? " · " + this.info.view : ""} · ${this.info.tickRate} ticks/s · seed ${this.info.seed}`;
+    $("badge").hidden = !this.info.replayTicks;
+    $("badge").textContent = `replay · ${this.info.replayTicks} ticks`;
     $("drop").hidden = true;
     for (const id of ["play", "stepbtn", "timeline"]) $(id).disabled = false;
+    $("eventcard").hidden = this.info.stepParams.length === 0;
+    $("linecard").hidden = false;
+    this.buildEvents();
     this.files();
     if (this.info.view) { this.step(); this.prev = this.cur; }
-    this.refresh();
+    this.update();
   }
 
   fault(msg) {
@@ -307,11 +337,13 @@ class Player {
     try {
       this.rt.call("step");
     } catch (e) { this.fault(e.message); return false; }
-    this.maxTick = Math.max(this.maxTick, this.rt.x.tick());
     const fresh = this.rt.json("logs", this.logCount);
     this.logCount += fresh.length; this.logs.push(...fresh);
     if (this.info.view) {
-      try { this.take(this.rt.scene(), true); } catch (e) { this.fault(e.message); return false; }
+      try {
+        this.take(this.rt.scene(), true);
+        this.other = this.compareWith === null ? null : this.rt.scene("compare", this.compareWith);
+      } catch (e) { this.fault(e.message); return false; }
     }
     return true;
   }
@@ -330,6 +362,16 @@ class Player {
     if (animate) this.spawn(scene.effects, now);
   }
 
+  /// Takes the scene at the current tick without animating towards it.
+  snap() {
+    if (!this.info.view) return;
+    try {
+      const s = this.rt.scene();
+      this.cur = null; this.gone.clear(); this.take(s, false); this.prev = this.cur;
+      this.other = this.compareWith === null ? null : this.rt.scene("compare", this.compareWith);
+    } catch (e) { if (this.rt.x.tick() > 0) this.fault(e.message); }
+  }
+
   spawn(effects, now) {
     const proj = projector(this.cur.camera);
     for (const e of effects) {
@@ -345,20 +387,123 @@ class Player {
   }
 
   seek(tick) {
-    try { this.rt.call("seek", tick); } catch (e) { this.fault(e.message); return; }
+    try { this.rt.call("seek", tick); } catch (e) { this.fault(e.message); }
     this.logs = this.rt.json("logs", 0); this.logCount = this.logs.length;
-    if (this.info.view && tick > 0) {
-      try { const s = this.rt.scene(); this.cur = null; this.take(s, false); this.prev = this.cur; } catch (e) { this.fault(e.message); }
-    }
+    this.snap();
     this.acc = 0;
-    this.refresh();
+    this.update();
   }
 
-  refresh() {
+  // ---- events ----
+
+  buildEvents() {
+    const box = $("evbuttons");
+    box.innerHTML = "";
+    const params = this.info.stepParams;
+    // Buttons only when there is one parameter: an enum, possibly inside an Option.
+    if (params.length !== 1) return;
+    const p = params[0];
+    const inner = p.type.k === "option" ? p.type.t : p.type;
+    const wrap = (s) => (p.type.k === "option" ? `Some(${s})` : s);
+    if (inner.k !== "enum") return;
+    for (const v of inner.variants) {
+      const row = document.createElement("div");
+      row.className = "ev";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = v.name;
+      const controls = v.fields.map((f) => controlFor(f.type));
+      controls.forEach((c, i) => { c.el.setAttribute("aria-label", v.fields[i].name); c.el.title = v.fields[i].name; });
+      btn.onclick = () => this.send(wrap(controls.length ? `${v.name}(${controls.map((c) => c.text()).join(", ")})` : v.name));
+      row.append(btn, ...controls.map((c) => c.el));
+      box.append(row);
+    }
+  }
+
+  send(text) {
+    try {
+      const at = this.rt.x.tick();
+      const printed = this.rt.sendEvent(text);
+      $("evmsg").textContent = `${printed} sent at tick ${at}`;
+      // Paused: apply it now so its effect shows.
+      if (!this.playing) this.step();
+    } catch (e) {
+      $("evmsg").textContent = e.message;
+    }
+    this.update();
+  }
+
+  // ---- timelines ----
+
+  fork() {
+    const from = this.lines.active;
+    try { this.rt.call("fork"); } catch (e) { $("evmsg").textContent = e.message; return; }
+    this.compareWith = from;
+    this.snap();
+    this.update();
+  }
+
+  select(i) {
+    try { this.rt.call("select_timeline", i); } catch (e) { this.fault(e.message); return; }
+    if (this.compareWith === i) this.compareWith = null;
+    this.logs = this.rt.json("logs", 0); this.logCount = this.logs.length;
+    this.snap();
+    this.update();
+  }
+
+  save() {
+    let bytes;
+    try { bytes = this.rt.save(); } catch (e) { $("evmsg").textContent = e.message; return; }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+    a.download = `${this.info.title.replace(/[^\w-]+/g, "-").toLowerCase()}-${letter(this.lines.active)}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  // ---- panels ----
+
+  update() {
+    this.lines = this.rt.json("timelines");
+    const active = this.lines.timelines[this.lines.active];
     const t = this.rt.x.tick();
+    const recorded = this.lines.active === 0 ? this.info.replayTicks : 0;
+    this.maxTick = Math.max(active.maxTick, recorded, t);
     $("timeline").max = String(this.maxTick);
     $("timeline").value = String(t);
-    $("tick").textContent = `tick ${t}`;
+    $("tick").textContent = `${letter(this.lines.active)} · tick ${t}`;
+    $("evtick").textContent = `· next tick ${t}`;
+
+    const list = $("lines");
+    list.innerHTML = "";
+    for (const l of this.lines.timelines) {
+      const li = document.createElement("li");
+      const from = l.parent ? ` from ${letter(l.parent.timeline)} @ ${l.parent.tick}` : "";
+      li.textContent = `${letter(l.id)}${from} · ${l.events} event(s) · up to ${l.maxTick}`;
+      li.setAttribute("aria-current", String(l.id === this.lines.active));
+      li.onclick = () => this.select(l.id);
+      list.append(li);
+    }
+    const cmp = $("compare");
+    cmp.innerHTML = "<option value=\"\">Compare with…</option>";
+    for (const l of this.lines.timelines) {
+      if (l.id === this.lines.active) continue;
+      const o = document.createElement("option");
+      o.value = String(l.id); o.textContent = `Compare with ${letter(l.id)}`;
+      if (l.id === this.compareWith) o.selected = true;
+      cmp.append(o);
+    }
+    $("legend").hidden = this.compareWith === null;
+
+    const ev = $("evlist");
+    ev.innerHTML = "";
+    for (const e of this.rt.json("events")) {
+      const li = document.createElement("li");
+      li.textContent = `tick ${e.tick}: ${e.text}`;
+      li.onclick = () => { this.setPlaying(false); this.seek(e.tick); };
+      ev.append(li);
+    }
+
     const panel = $("panel");
     panel.classList.remove("empty");
     if (this.tab === "output") {
@@ -380,11 +525,13 @@ class Player {
       const b = document.createElement("button");
       b.textContent = f.path;
       b.setAttribute("aria-pressed", String(i === this.file));
-      b.onclick = () => { this.file = i; this.files(); this.refresh(); };
+      b.onclick = () => { this.file = i; this.files(); this.update(); };
       box.append(b);
     });
     box.hidden = this.tab !== "source";
   }
+
+  // ---- drawing ----
 
   frame(ms) {
     requestAnimationFrame((t) => this.frame(t));
@@ -400,9 +547,40 @@ class Player {
         this.acc -= tickLen; steps++;
       }
       if (steps === MAX_STEPS_PER_FRAME) this.acc = 0;
-      if (steps) this.refresh();
+      if (steps) this.update();
     }
     if (this.info.view && this.cur) this.draw(now, this.playing ? Math.min(1, this.acc / tickLen) : 1);
+  }
+
+  /// Screen primitives for one mark. `tint` replaces its colours, for comparison ghosts.
+  markPrims(m, p, proj, now, alpha, tint) {
+    const out = [];
+    const pulse = this.pulses.has(m.key) ? 1 + 0.35 * Math.max(0, 1 - (now - this.pulses.get(m.key)) / 0.3) : 1;
+    const s = p[3] * pulse;
+    const fill = tint ? tint.fill : m.fill, stroke = tint ? tint.stroke : m.stroke, glow = tint ? 0 : m.glow;
+    const opacity = tint ? tint.opacity : m.opacity * alpha;
+    const r = Math.max(0, m.p[0]) * s;
+    if (m.shape === 0 || m.shape === 4) out.push(prim(0, [p[0], p[1], r], fill, opacity, stroke, glow));
+    else if (m.shape === 2) {
+      let dir = [1, 0];
+      if (m.heading) {
+        const tip = proj([m.at[0] + m.heading[0], m.at[1] + m.heading[1], m.at[2] + m.heading[2]]);
+        if (tip) { const dx = tip[0] - p[0], dy = tip[1] - p[1], l = Math.hypot(dx, dy); if (l > 1e-9) dir = [dx / l, dy / l]; }
+      }
+      const h = Math.max(0, m.p[1]) * s / 2;
+      out.push(prim(1, [p[0] - dir[0] * h, p[1] - dir[1] * h, p[0] + dir[0] * h, p[1] + dir[1] * h, r], fill, opacity, stroke, glow));
+    } else if (m.shape === 3) {
+      const b = proj([m.p[0], m.p[1], m.p[2]]);
+      if (b) out.push(prim(1, [p[0], p[1], b[0], b[1], Math.max(Math.max(0, m.p[3]) * s / 2, 0.5)], fill, opacity, stroke, glow));
+    } else if (m.shape === 1) {
+      const pts = [];
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+        const q = proj([m.at[0] + sx * Math.max(0, m.p[0]) * pulse / 2, m.at[1] + sy * Math.max(0, m.p[1]) * pulse / 2, m.at[2] + sz * Math.max(0, m.p[2]) * pulse / 2]);
+        if (q) pts.push([q[0], q[1]]);
+      }
+      if (pts.length === 8) { const h = hull(pts); if (h.length >= 3) out.push(prim(2, h, fill, opacity, stroke, glow)); }
+    }
+    return out;
   }
 
   draw(now, t) {
@@ -425,36 +603,37 @@ class Player {
     projected.sort((a, b) => b.p[2] - a.p[2] || a.m.key - b.m.key);
     const prims = [], glyphs = [];
     for (const { m, alpha, p } of projected) {
-      const pulse = this.pulses.has(m.key) ? 1 + 0.35 * Math.max(0, 1 - (now - this.pulses.get(m.key)) / 0.3) : 1;
-      const s = p[3] * pulse, op = m.opacity * alpha;
-      const r = Math.max(0, m.p[0]) * s;
-      if (m.shape === 0 || m.shape === 4) prims.push(prim(0, [p[0], p[1], r], m.fill, op, m.stroke, m.glow));
-      else if (m.shape === 2) {
-        let dir = [1, 0];
-        if (m.heading) {
-          const tip = proj([m.at[0] + m.heading[0], m.at[1] + m.heading[1], m.at[2] + m.heading[2]]);
-          if (tip) { const dx = tip[0] - p[0], dy = tip[1] - p[1], l = Math.hypot(dx, dy); if (l > 1e-9) dir = [dx / l, dy / l]; }
-        }
-        const h = Math.max(0, m.p[1]) * s / 2;
-        prims.push(prim(1, [p[0] - dir[0] * h, p[1] - dir[1] * h, p[0] + dir[0] * h, p[1] + dir[1] * h, r], m.fill, op, m.stroke, m.glow));
-      } else if (m.shape === 3) {
-        const b = proj([m.p[0], m.p[1], m.p[2]]);
-        if (b) prims.push(prim(1, [p[0], p[1], b[0], b[1], Math.max(Math.max(0, m.p[3]) * s / 2, 0.5)], m.fill, op, m.stroke, m.glow));
-      } else if (m.shape === 1) {
-        const pts = [];
-        for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
-          const q = proj([m.at[0] + sx * Math.max(0, m.p[0]) * pulse / 2, m.at[1] + sy * Math.max(0, m.p[1]) * pulse / 2, m.at[2] + sz * Math.max(0, m.p[2]) * pulse / 2]);
-          if (q) pts.push([q[0], q[1]]);
-        }
-        if (pts.length === 8) { const h = hull(pts); if (h.length >= 3) prims.push(prim(2, h, m.fill, op, m.stroke, m.glow)); }
-      } else if (m.shape === 5) glyphs.push({ text: m.text || "", x: p[0], y: p[1], px: Math.max(0, m.p[0]) * s, fill: m.fill, op });
+      if (m.shape === 5) glyphs.push({ text: m.text || "", x: p[0], y: p[1], px: Math.max(0, m.p[0]) * p[3], fill: m.fill, op: m.opacity * alpha });
+      else prims.push(...this.markPrims(m, p, proj, now, alpha, null));
     }
-    // Effects: rings and particles, drawn after the marks.
+    // Comparison: the other timeline as cyan ghosts, moved marks joined by magenta lines,
+    // and marks that exist only here ringed in red.
+    if (this.other) {
+      const ghost = { fill: [0.37, 0.83, 0.91], stroke: [0.37, 0.83, 0.91], opacity: 0.28 };
+      for (const [k, m] of this.other.marks) {
+        const p = proj(m.at);
+        if (!p) continue;
+        prims.push(...this.markPrims(m, p, proj, now, 1, ghost));
+        const mine = cur.marks.get(k);
+        const q = mine && proj(mine.at);
+        if (q && Math.hypot(q[0] - p[0], q[1] - p[1]) > 0.5) prims.push(prim(1, [p[0], p[1], q[0], q[1], 0.9], [1, 0.37, 0.64], 0.9, null, 0));
+      }
+      for (const [k, m] of cur.marks) {
+        if (this.other.marks.has(k)) continue;
+        const p = proj(m.at);
+        if (!p) continue;
+        const ring = prim(0, [p[0], p[1], Math.max(6, Math.max(0, m.p[0]) * p[3] + 4)], [0, 0, 0], 0, [1, 0.42, 0.42], 0);
+        ring[35] = 0.9;
+        prims.push(ring);
+      }
+    }
+    // Effects: rings and particles, drawn last.
     this.rings = this.rings.filter((g) => now - g.t < 0.6);
     for (const g of this.rings) {
       const k = (now - g.t) / 0.6;
-      prims.push(prim(0, [g.x, g.y, 6 + 70 * k], g.color, 0, g.color.map((c) => c), 0));
-      prims[prims.length - 1][35] = 1 - k;
+      const ring = prim(0, [g.x, g.y, 6 + 70 * k], g.color, 0, g.color, 0);
+      ring[35] = 1 - k;
+      prims.push(ring);
     }
     this.particles = this.particles.filter((q) => now - q.t < q.life);
     for (const q of this.particles) {
@@ -520,18 +699,23 @@ async function main() {
     e.preventDefault(); $("drop").classList.remove("over");
     if (e.dataTransfer.files[0]) { $("drop").hidden = false; readFile(e.dataTransfer.files[0]); }
   });
+  const stepOnce = () => { player.setPlaying(false); if (player.step()) { player.prev = player.cur; player.update(); } };
   $("play").onclick = () => player.setPlaying(!player.playing);
-  $("stepbtn").onclick = () => { player.setPlaying(false); if (player.step()) { player.prev = player.cur; player.refresh(); } };
+  $("stepbtn").onclick = stepOnce;
   $("speed").onchange = (e) => { player.speed = Number(e.target.value); };
   $("timeline").oninput = (e) => { player.setPlaying(false); player.seek(Number(e.target.value)); };
+  $("evform").onsubmit = (e) => { e.preventDefault(); if ($("evtext").value.trim()) player.send($("evtext").value); };
+  $("fork").onclick = () => player.fork();
+  $("save").onclick = () => player.save();
+  $("compare").onchange = (e) => { player.compareWith = e.target.value === "" ? null : Number(e.target.value); player.snap(); player.update(); };
   document.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => {
     document.querySelectorAll(".tabs button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
-    player.tab = b.dataset.tab; $("files").hidden = player.tab !== "source"; player.refresh();
+    player.tab = b.dataset.tab; $("files").hidden = player.tab !== "source"; player.update();
   });
   document.addEventListener("keydown", (e) => {
     if (!player.info || ["SELECT", "BUTTON", "INPUT"].includes(e.target.tagName)) return;
     if (e.code === "Space") { e.preventDefault(); player.setPlaying(!player.playing); }
-    if (e.code === "ArrowRight") { player.setPlaying(false); if (player.step()) { player.prev = player.cur; player.refresh(); } }
+    if (e.code === "ArrowRight") stepOnce();
   });
   if (PIXEL_CART && !PIXEL_CART.startsWith("%%")) open(b64(PIXEL_CART));
 }

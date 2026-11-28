@@ -9,6 +9,7 @@
 
 mod builtins;
 pub mod compile;
+pub mod literal;
 pub mod program;
 pub mod space;
 pub mod value;

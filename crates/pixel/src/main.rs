@@ -11,7 +11,8 @@ usage:
   pixel pack <project-dir> -o <cartridge.png> [--sign-key <key-file>]
   pixel unpack <cartridge.png> -o <empty-dir>
   pixel check <project-dir | cartridge.png>
-  pixel run <project-dir | cartridge.png> [--ticks N]      print each tick's output (default 20 ticks)
+  pixel run <project-dir | cartridge.png> [--ticks N] [--events file] [--record replay.bin]
+                   print each tick's output; events from a script or the cartridge's replay
   pixel scene <project-dir | cartridge.png> [--ticks N]    print the view's Scene (default: the cover tick)
   pixel render <project-dir | cartridge.png> [--ticks N] -o <frame.png>   render the view to a PNG
   pixel play <project-dir | cartridge.png> [-o player.html]   open the cartridge in the browser player
@@ -66,6 +67,8 @@ struct Args {
     output: Option<PathBuf>,
     sign_key: Option<PathBuf>,
     ticks: Option<u64>,
+    events: Option<PathBuf>,
+    record: Option<PathBuf>,
 }
 
 fn parse(args: &[String]) -> Result<Args, Failure> {
@@ -74,6 +77,8 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
         output: None,
         sign_key: None,
         ticks: None,
+        events: None,
+        record: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -85,6 +90,8 @@ fn parse(args: &[String]) -> Result<Args, Failure> {
         match a.as_str() {
             "-o" | "--output" => out.output = Some(value(a)?),
             "--sign-key" => out.sign_key = Some(value(a)?),
+            "--events" => out.events = Some(value(a)?),
+            "--record" => out.record = Some(value(a)?),
             "--ticks" => {
                 let v = value(a)?;
                 out.ticks = Some(
@@ -120,8 +127,14 @@ fn run(args: &[String]) -> Result<ExitCode, Failure> {
         "pack" => pack(&one(&a)?, &output(&a)?, a.sign_key.as_deref()),
         "unpack" => unpack(&one(&a)?, &output(&a)?),
         "check" => check(&one(&a)?),
-        "run" => run_world(&one(&a)?, a.ticks.unwrap_or(20), false),
-        "scene" => run_world(&one(&a)?, a.ticks.unwrap_or(u64::MAX), true),
+        "run" => run_world(
+            &one(&a)?,
+            a.ticks,
+            false,
+            a.events.as_deref(),
+            a.record.as_deref(),
+        ),
+        "scene" => run_world(&one(&a)?, a.ticks, true, a.events.as_deref(), None),
         "render" => render_frame(&one(&a)?, a.ticks, &output(&a)?),
         "play" => play(&one(&a)?, a.output.as_deref()),
         "inspect" => inspect(&one(&a)?),
@@ -186,39 +199,58 @@ fn load_any(path: &Path) -> Result<Cartridge, Failure> {
     }
 }
 
-fn texts(archive: &Archive) -> std::collections::BTreeMap<String, String> {
-    archive
-        .files()
-        .map(|(p, d)| (p.to_string(), String::from_utf8_lossy(d).into_owned()))
-        .collect()
+fn fail(e: String) -> Failure {
+    Failure::Other(e)
 }
 
 /// Runs the cartridge's flow, printing outputs (`run`) or the view's final Scene (`scene`).
-fn run_world(path: &Path, ticks: u64, scene: bool) -> Result<ExitCode, Failure> {
+/// Events come from `--events` (a replay or event script), else the cartridge's replay.
+fn run_world(
+    path: &Path,
+    ticks: Option<u64>,
+    scene: bool,
+    events: Option<&Path>,
+    record: Option<&Path>,
+) -> Result<ExitCode, Failure> {
     let cart = load_any(path)?;
     check_sources(&cart)?;
     let m = &cart.manifest;
-    let program = std::rc::Rc::new(pxvm::build(&texts(&cart.sources)).map_err(Failure::Other)?);
-    let fault = |f: pxvm::Fault| Failure::Other(f.render(&program));
-    let mut world = pxvm::World::new(
-        program.clone(),
-        &m.entry,
-        &m.flow,
-        m.seed,
-        texts(&cart.inputs),
-    )
-    .map_err(fault)?;
-    let ticks = if scene && ticks == u64::MAX {
-        m.cover.tick
-    } else {
-        ticks
+    let program = pxweb::host::build(&cart).map_err(fail)?;
+    let flow = pxweb::host::flow_meta(&program, &cart).clone();
+    let script = match (events, &cart.replay) {
+        (Some(p), _) => Some(fs::read_to_string(p).map_err(io(p))?),
+        (None, Some(bytes)) => Some(String::from_utf8_lossy(bytes).into_owned()),
+        (None, None) => None,
     };
+    let replay = script
+        .as_deref()
+        .map(pxweb::replay::Replay::parse)
+        .transpose()
+        .map_err(fail)?
+        .unwrap_or_default();
+    let events = pxweb::host::parse_events(&program, &flow, &replay).map_err(fail)?;
+    let default_ticks = match (scene, &replay.end) {
+        (true, _) => m.cover.tick,
+        (false, Some((t, _))) => *t as u64,
+        (false, None) => 20,
+    };
+    let ticks = ticks.unwrap_or(default_ticks);
     if scene && m.view.is_none() {
         return Err(Failure::Other("the manifest names no view".into()));
     }
+    let mut world = pxweb::host::new_world(&program, &cart).map_err(fail)?;
     for _ in 0..ticks {
         let tick = world.tick();
-        let out = world.step_idle().map_err(fault)?;
+        let args = pxweb::host::args_for(&flow, &events, tick).map_err(fail)?;
+        if !scene && events.contains_key(&tick) {
+            println!(
+                "event {tick}: {}",
+                pxvm::literal::print_args(&program, &args)
+            );
+        }
+        let out = world
+            .step(args)
+            .map_err(|f| Failure::Other(f.render(&program)))?;
         for line in world.take_log() {
             println!("log  {line}");
         }
@@ -227,44 +259,33 @@ fn run_world(path: &Path, ticks: u64, scene: bool) -> Result<ExitCode, Failure> 
         }
     }
     if let (true, Some(view)) = (scene, &m.view) {
-        let s = world.view(&m.entry, view).map_err(fault)?;
+        let s = world
+            .view(&m.entry, view)
+            .map_err(|f| Failure::Other(f.render(&program)))?;
         println!("{}", program.show(&s));
+    }
+    if let Some(out) = record {
+        let r = pxweb::host::record(&program, &cart, &events, ticks as i64).map_err(fail)?;
+        write_new(out, r.to_text().as_bytes())?;
+        println!(
+            "recorded {ticks} ticks with {} event(s) to {}",
+            r.events.len(),
+            out.display()
+        );
     }
     Ok(ExitCode::SUCCESS)
 }
 
 /// Runs the manifest flow for `ticks` idle ticks and renders the manifest view.
 fn render_view(cart: &Cartridge, ticks: u64) -> Result<Vec<u8>, Failure> {
-    let m = &cart.manifest;
-    let view = m
-        .view
-        .as_ref()
-        .ok_or_else(|| Failure::Other("the manifest names no view".into()))?;
-    let program = std::rc::Rc::new(pxvm::build(&texts(&cart.sources)).map_err(Failure::Other)?);
-    let fault = |f: pxvm::Fault| Failure::Other(f.render(&program));
-    let mut world = pxvm::World::new(
-        program.clone(),
-        &m.entry,
-        &m.flow,
-        m.seed,
-        texts(&cart.inputs),
-    )
-    .map_err(fault)?;
-    for _ in 0..ticks {
-        world.step_idle().map_err(fault)?;
-    }
-    let value = world.view(&m.entry, view).map_err(fault)?;
-    let scene = pxr::read_scene(&program, &value)
-        .map_err(|e| Failure::Other(format!("view {view}: {e}")))?;
-    pxr::render(&scene).map_err(|e| Failure::Other(format!("rendering view {view}: {e}")))
+    let program = pxweb::host::build(cart).map_err(fail)?;
+    pxweb::host::render_view(&program, cart, ticks).map_err(fail)
 }
 
 /// The cover: the view rendered at the cover tick, or the solid colour when there is no view.
 fn render_cover(cart: &Cartridge) -> Result<Cover, Failure> {
-    match cart.manifest.view {
-        Some(_) => Ok(Cover::Pixels(render_view(cart, cart.manifest.cover.tick)?)),
-        None => Ok(Cover::Solid(cart.manifest.cover.rgb()?)),
-    }
+    let program = pxweb::host::build(cart).map_err(fail)?;
+    pxweb::host::render_cover(&program, cart).map_err(fail)
 }
 
 fn render_frame(path: &Path, ticks: Option<u64>, out: &Path) -> Result<ExitCode, Failure> {
@@ -303,13 +324,13 @@ fn pack_bytes(project: &Path, sign_key: Option<&Path>) -> Result<(Cartridge, Vec
     if let Some(key_path) = sign_key {
         cart.sign(&read_key(key_path)?)?;
     }
-    let cover = render_cover(&cart)?;
-    let title = pxr::title_row(
-        &cart.manifest.title,
-        &cart.manifest.author,
-        pxc::image::TITLE_RGB,
-    );
-    let png = pxc::pack_with_title(&cart, &cover, Some(&title))?;
+    // A recorded replay must still reproduce with these sources.
+    if let Some(v) =
+        pxweb::host::verify_replay(&cart).map_err(|e| Failure::Other(format!("replay.bin: {e}")))?
+    {
+        println!("replay verified: {} ticks, {} event(s)", v.ticks, v.events);
+    }
+    let png = pxweb::host::cartridge_png(&cart).map_err(fail)?;
     Ok((cart, png))
 }
 
@@ -499,6 +520,16 @@ fn inspect(file: &Path) -> Result<ExitCode, Failure> {
         Some(s) => println!("  signed by  ed25519:{} (valid)", hex(&s.public_key)),
         None => println!("  unsigned"),
     }
+    if let Some(bytes) = &c.replay {
+        match pxweb::replay::Replay::parse(&String::from_utf8_lossy(bytes)) {
+            Ok(r) => println!(
+                "  replay     {} ticks, {} event(s)",
+                r.end.map_or(0, |(t, _)| t),
+                r.events.len()
+            ),
+            Err(e) => println!("  replay     unreadable: {e}"),
+        }
+    }
     println!("  sources");
     for (path, data) in c.sources.files() {
         println!("    {path}  {} bytes", data.len());
@@ -562,7 +593,25 @@ fn verify(file: &Path) -> Result<ExitCode, Failure> {
         }
         Err(_) => false,
     };
-    if report.ok() && cover_ok {
+    // A recorded replay must reproduce exactly, hash for hash.
+    let replay_ok = match pxc::load(&bytes) {
+        Ok(loaded) => match pxweb::host::verify_replay(&loaded.cartridge) {
+            Ok(None) => true,
+            Ok(Some(v)) => {
+                println!(
+                    "  replay  verified: {} ticks, {} event(s), {} state hash(es) match",
+                    v.ticks, v.events, v.hashes
+                );
+                true
+            }
+            Err(e) => {
+                println!("  replay  {e}");
+                false
+            }
+        },
+        Err(_) => false,
+    };
+    if report.ok() && cover_ok && replay_ok {
         println!("ok");
         Ok(ExitCode::SUCCESS)
     } else if report.chunk.is_ok() || report.pixels.is_ok() {

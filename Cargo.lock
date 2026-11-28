@@ -269,6 +269,7 @@ dependencies = [
  "pxl",
  "pxr",
  "pxvm",
+ "pxweb",
 ]
 
 [[package]]
@@ -338,6 +339,7 @@ dependencies = [
  "indexmap",
  "libm",
  "pxl",
+ "sha2",
 ]
 
 [[package]]
@@ -348,6 +350,7 @@ dependencies = [
  "pxl",
  "pxr",
  "pxvm",
+ "sha2",
 ]
 
 [[package]]

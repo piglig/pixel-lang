@@ -362,3 +362,111 @@ fn write_value(out: &mut String, v: &Value, names: &dyn Names) {
         Value::Rng(_) => out.push_str("<Rng>"),
     }
 }
+
+/// SHA-256 of a value's canonical encoding: equal values, equal digests, on every platform.
+/// Replays use it to prove two runs reached the same state.
+pub fn digest(v: &Value) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    encode(v, &mut h);
+    h.finalize().into()
+}
+
+fn encode(v: &Value, h: &mut sha2::Sha256) {
+    use sha2::Digest;
+    let n = |h: &mut sha2::Sha256, x: u64| h.update(x.to_le_bytes());
+    let f = |h: &mut sha2::Sha256, x: f64| h.update(float_bits(x).to_le_bytes());
+    let s = |h: &mut sha2::Sha256, x: &str| {
+        h.update((x.len() as u64).to_le_bytes());
+        h.update(x.as_bytes());
+    };
+    let p3 = |h: &mut sha2::Sha256, p: &P3| {
+        f(h, p.x);
+        f(h, p.y);
+        f(h, p.z);
+    };
+    let tag: u8 = match v {
+        Value::Unit => 0,
+        Value::Bool(_) => 1,
+        Value::Int(_) => 2,
+        Value::Float(_) => 3,
+        Value::Str(_) => 4,
+        Value::Array(_) => 5,
+        Value::Map(_) => 6,
+        Value::Record(_) => 7,
+        Value::Variant(_) => 8,
+        Value::Tuple(_) => 9,
+        Value::Func(_) => 10,
+        Value::Space(_) => 11,
+        Value::Entity(_) => 12,
+        Value::Link(_) => 13,
+        Value::EntityId(_) => 14,
+        Value::LinkId(_) => 15,
+        Value::Point(_) => 16,
+        Value::Vec(_) => 17,
+        Value::Rng(_) => 18,
+    };
+    h.update([tag]);
+    match v {
+        Value::Unit => {}
+        Value::Bool(b) => h.update([*b as u8]),
+        Value::Int(i) => n(h, *i as u64),
+        Value::Float(x) => f(h, *x),
+        Value::Str(x) | Value::EntityId(x) | Value::LinkId(x) => s(h, x),
+        Value::Array(items) | Value::Tuple(items) => {
+            n(h, items.len() as u64);
+            items.iter().for_each(|i| encode(i, h));
+        }
+        Value::Map(m) => {
+            n(h, m.len() as u64);
+            for (k, val) in m.iter() {
+                encode(k, h);
+                encode(val, h);
+            }
+        }
+        Value::Record(r) => {
+            n(h, r.adt as u64);
+            n(h, r.fields.len() as u64);
+            r.fields.iter().for_each(|i| encode(i, h));
+        }
+        Value::Variant(var) => {
+            n(h, var.adt as u64);
+            n(h, var.tag as u64);
+            n(h, var.fields.len() as u64);
+            var.fields.iter().for_each(|i| encode(i, h));
+        }
+        Value::Func(c) => {
+            n(h, c.func as u64);
+            n(h, c.captures.len() as u64);
+            c.captures.iter().for_each(|i| encode(i, h));
+        }
+        Value::Space(sp) => {
+            n(h, sp.entities.len() as u64);
+            for (k, (pos, payload)) in sp.entities.iter() {
+                s(h, k);
+                p3(h, pos);
+                encode(payload, h);
+            }
+            n(h, sp.links.len() as u64);
+            for (k, l) in sp.links.iter() {
+                s(h, k);
+                s(h, &l.source);
+                s(h, &l.target);
+                encode(&l.payload, h);
+            }
+        }
+        Value::Entity(e) => {
+            s(h, &e.id);
+            p3(h, &e.position);
+            encode(&e.payload, h);
+        }
+        Value::Link(l) => {
+            s(h, &l.id);
+            s(h, &l.source);
+            s(h, &l.target);
+            encode(&l.payload, h);
+        }
+        Value::Point(p) | Value::Vec(p) => p3(h, p),
+        Value::Rng(x) => n(h, *x),
+    }
+}

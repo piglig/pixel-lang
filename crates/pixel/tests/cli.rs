@@ -128,3 +128,52 @@ fn packs_without_a_view_use_the_solid_colour() {
     let (ok, text) = pixel(&["verify", cart.to_str().unwrap()]);
     assert!(ok, "{text}");
 }
+
+#[test]
+fn events_and_replays() {
+    let events = Path::new(&example("elevator")).join("events.txt");
+    let (ok, text) = pixel(&[
+        "run",
+        &example("elevator"),
+        "--events",
+        events.to_str().unwrap(),
+        "--ticks",
+        "14",
+    ]);
+    assert!(ok, "{text}");
+    assert!(text.contains("event 10: Some(Request(3))"), "{text}");
+    assert!(
+        text.contains("tick 13: Ok(View{status: Status{floor: 3, target: 3, doorsOpen: true}"),
+        "{text}"
+    );
+
+    let dir = scratch("replay");
+    let cart = dir.join("elevator.png");
+    let (ok, text) = pixel(&["pack", &example("elevator"), "-o", cart.to_str().unwrap()]);
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("replay verified: 120 ticks, 4 event(s)"),
+        "{text}"
+    );
+    let (ok, text) = pixel(&["verify", cart.to_str().unwrap()]);
+    assert!(ok, "{text}");
+    assert!(text.contains("replay  verified: 120 ticks"), "{text}");
+    // Without --events, run follows the cartridge's own replay to its end.
+    let (ok, text) = pixel(&["run", cart.to_str().unwrap()]);
+    assert!(ok, "{text}");
+    assert!(text.contains("tick 119:"), "{text}");
+
+    let bad = dir.join("bad.txt");
+    std::fs::write(&bad, "tick 2 Some(Fly)\n").unwrap();
+    let (ok, text) = pixel(&[
+        "run",
+        &example("elevator"),
+        "--events",
+        bad.to_str().unwrap(),
+    ]);
+    assert!(!ok);
+    assert!(
+        text.contains("tick 2: Command has no variant Fly"),
+        "{text}"
+    );
+}

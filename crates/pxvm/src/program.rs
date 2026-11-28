@@ -249,11 +249,52 @@ pub struct Function {
     pub spans: Vec<Span>,
 }
 
+/// A runtime description of a type: enough to read and print event values.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypeDesc {
+    Int,
+    Float,
+    Bool,
+    Str,
+    Unit,
+    Array(Box<TypeDesc>),
+    Map(Box<TypeDesc>, Box<TypeDesc>),
+    /// A record or enum, including Option (0) and Result (1), with its type arguments.
+    Adt(AdtRef, Vec<TypeDesc>),
+    /// The i-th type parameter of the enclosing declaration.
+    Param(u32),
+    Point,
+    Vec,
+    EntityId,
+    LinkId,
+    /// A type events cannot carry (functions, spaces, generators): its printed name.
+    Other(String),
+}
+
+impl TypeDesc {
+    pub fn subst(&self, args: &[TypeDesc]) -> TypeDesc {
+        match self {
+            TypeDesc::Param(i) => args
+                .get(*i as usize)
+                .cloned()
+                .unwrap_or(TypeDesc::Other("?".into())),
+            TypeDesc::Array(t) => TypeDesc::Array(Box::new(t.subst(args))),
+            TypeDesc::Map(k, v) => TypeDesc::Map(Box::new(k.subst(args)), Box::new(v.subst(args))),
+            TypeDesc::Adt(id, a) => TypeDesc::Adt(*id, a.iter().map(|t| t.subst(args)).collect()),
+            other => other.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AdtMeta {
     pub name: String,
     pub fields: Vec<String>,
     pub variants: Vec<(String, Vec<String>)>,
+    /// Record field types, in terms of the declaration's own type parameters.
+    pub field_types: Vec<TypeDesc>,
+    /// Variant payload types, likewise.
+    pub variant_types: Vec<Vec<TypeDesc>>,
 }
 
 #[derive(Debug, Clone)]
@@ -265,6 +306,7 @@ pub struct FlowMeta {
     pub params: Vec<String>,
     /// Step parameters and whether the host may pass None for them.
     pub step_params: Vec<(String, bool)>,
+    pub step_types: Vec<TypeDesc>,
     pub states: Vec<String>,
 }
 

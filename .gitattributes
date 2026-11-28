@@ -1,0 +1,4 @@
+# Cartridges embed sources and replays byte for byte: keep LF everywhere.
+* text=auto eol=lf
+*.png binary
+*.wasm binary

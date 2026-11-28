@@ -44,6 +44,23 @@ pre{margin:0;padding:12px 14px;font:12.5px/1.55 ui-monospace,Consolas,monospace;
 #fault{display:none;color:var(--bad);border-color:#5a2a2a}
 #fault pre{color:#ffb3b3}
 .empty{color:var(--mute);font-style:italic}
+.pad{padding:12px 14px}
+h2{margin:0 0 8px;font-size:14px;font-weight:600}
+.hint{color:var(--mute);font-size:13px;font-weight:400;margin:6px 0 0}
+#evbuttons{display:flex;flex-direction:column;gap:6px}
+.ev{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.ev button{min-height:34px}
+.ev input{width:72px}
+input[type=text],input:not([type]),.ev input{min-height:34px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:13px ui-monospace,Consolas,monospace}
+#evform{display:flex;gap:6px;margin-top:8px}
+#evform input{flex:1}
+#evlist,#lines{list-style:none;margin:8px 0 0;padding:0;font:12.5px ui-monospace,Consolas,monospace;max-height:160px;overflow:auto}
+#evlist li,#lines li{padding:4px 6px;border-radius:6px;cursor:pointer}
+#evlist li:hover,#lines li:hover{background:#18212a}
+#lines li[aria-current=true]{box-shadow:inset 2px 0 var(--accent);background:#151d24}
+.row{display:flex;gap:6px;margin-top:8px}
+.row>*{flex:1}
+#badge{font:12px ui-monospace,Consolas,monospace;color:#1a1205;background:var(--accent);border-radius:999px;padding:1px 8px}
 @media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}pre{max-height:320px}}
 @media(prefers-reduced-motion:reduce){#stage{box-shadow:0 0 0 1px var(--line)}}
 </style>
@@ -52,6 +69,7 @@ pre{margin:0;padding:12px 14px;font:12.5px/1.55 ui-monospace,Consolas,monospace;
 <header>
   <h1 id="title">PixelLang Player</h1>
   <span id="author"></span>
+  <span id="badge" hidden></span>
   <span id="meta"></span>
 </header>
 <main>
@@ -78,6 +96,21 @@ pre{margin:0;padding:12px 14px;font:12.5px/1.55 ui-monospace,Consolas,monospace;
   </section>
   <aside>
     <div class="card" id="fault"><pre id="faulttext"></pre></div>
+    <div class="card pad" id="eventcard" hidden>
+      <h2>Events <span id="evtick" class="hint"></span></h2>
+      <div id="evbuttons"></div>
+      <form id="evform"><input id="evtext" placeholder="Some(Request(2))" aria-label="Event text" spellcheck="false"><button>Send</button></form>
+      <p id="evmsg" class="hint"></p>
+      <ol id="evlist"></ol>
+    </div>
+    <div class="card pad" id="linecard" hidden>
+      <h2>Timelines</h2>
+      <ul id="lines"></ul>
+      <div class="row"><button id="fork" title="Start a new timeline from this tick">Fork here</button>
+        <select id="compare" aria-label="Compare with"><option value="">Compare with…</option></select></div>
+      <div class="row"><button id="save" title="Download this timeline as a cartridge with its replay">Save cartridge</button></div>
+      <p id="legend" class="hint" hidden><span style="color:#5fd3e8">●</span> other timeline · <span style="color:#ff5fa2">—</span> moved · <span style="color:#ff6b6b">○</span> only here</p>
+    </div>
     <div class="card">
       <div class="tabs" role="tablist">
         <button role="tab" aria-selected="true" data-tab="output">Output</button>

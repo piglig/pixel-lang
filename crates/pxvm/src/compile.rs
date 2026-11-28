@@ -134,6 +134,8 @@ impl<'a> Compiler<'a> {
                 ("Some".into(), vec!["value".into()]),
                 ("None".into(), vec![]),
             ],
+            field_types: vec![],
+            variant_types: vec![vec![TypeDesc::Param(0)], vec![]],
         });
         self.adts.push(AdtMeta {
             name: "Result".into(),
@@ -142,6 +144,8 @@ impl<'a> Compiler<'a> {
                 ("Ok".into(), vec!["value".into()]),
                 ("Err".into(), vec!["error".into()]),
             ],
+            field_types: vec![],
+            variant_types: vec![vec![TypeDesc::Param(0)], vec![TypeDesc::Param(1)]],
         });
         for a in &d.adts {
             let (fields, variants) = match &a.kind {
@@ -158,10 +162,31 @@ impl<'a> Compiler<'a> {
                         .collect(),
                 ),
             };
+            let (field_types, variant_types) = match &a.kind {
+                AdtKind::Record(fs) => (
+                    fs.iter()
+                        .map(|f| desc(self.ck, &f.ty, &a.generics))
+                        .collect(),
+                    vec![],
+                ),
+                AdtKind::Enum(vs) => (
+                    vec![],
+                    vs.iter()
+                        .map(|v| {
+                            v.fields
+                                .iter()
+                                .map(|(_, t)| desc(self.ck, t, &a.generics))
+                                .collect()
+                        })
+                        .collect(),
+                ),
+            };
             self.adts.push(AdtMeta {
                 name: a.name.clone(),
                 fields,
                 variants,
+                field_types,
+                variant_types,
             });
         }
         // Function indices: user functions first, in FnId order.
@@ -512,6 +537,11 @@ impl<'a> Compiler<'a> {
                 .step
                 .iter()
                 .map(|(n, t)| (n.clone(), matches!(t, Ty::Option(_))))
+                .collect(),
+            step_types: info
+                .step
+                .iter()
+                .map(|(_, t)| desc(self.ck, t, &[]))
                 .collect(),
             states: states.iter().map(|(n, _)| n.text.clone()).collect(),
         });
@@ -1665,5 +1695,31 @@ fn walk_block(b: &Block, f: &mut dyn FnMut(&Expr)) {
             }
             _ => {}
         }
+    }
+}
+
+/// A checked type as a runtime description; `gens` are the declaration's type parameters.
+fn desc(ck: &Checker, ty: &Ty, gens: &[GenId]) -> TypeDesc {
+    let d = |t: &Ty| desc(ck, t, gens);
+    match ty {
+        Ty::Int => TypeDesc::Int,
+        Ty::Float => TypeDesc::Float,
+        Ty::Bool => TypeDesc::Bool,
+        Ty::Str => TypeDesc::Str,
+        Ty::Unit => TypeDesc::Unit,
+        Ty::Array(t) => TypeDesc::Array(Box::new(d(t))),
+        Ty::Map(k, v) => TypeDesc::Map(Box::new(d(k)), Box::new(d(v))),
+        Ty::Option(t) => TypeDesc::Adt(OPTION, vec![d(t)]),
+        Ty::Result(t, e) => TypeDesc::Adt(RESULT, vec![d(t), d(e)]),
+        Ty::Adt(id, args) => TypeDesc::Adt(rt_adt(*id), args.iter().map(d).collect()),
+        Ty::Param(g) => match gens.iter().position(|x| x == g) {
+            Some(i) => TypeDesc::Param(i as u32),
+            None => TypeDesc::Other(ck.decls.show(ty)),
+        },
+        Ty::Point3 => TypeDesc::Point,
+        Ty::Vec3 => TypeDesc::Vec,
+        Ty::EntityId => TypeDesc::EntityId,
+        Ty::LinkId => TypeDesc::LinkId,
+        other => TypeDesc::Other(ck.decls.show(other)),
     }
 }

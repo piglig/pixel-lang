@@ -13,3 +13,4 @@ pxc = { path = "../pxc" }
 pxl = { path = "../pxl" }
 pxr = { path = "../pxr" }
 pxvm = { path = "../pxvm" }
+sha2 = "0.10"

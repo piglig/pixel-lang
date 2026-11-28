@@ -8,4 +8,5 @@ license.workspace = true
 [dependencies]
 indexmap = "2"
 libm = "0.2"
+sha2 = "0.10"
 pxl = { path = "../pxl" }

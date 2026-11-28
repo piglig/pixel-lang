@@ -1,0 +1,6 @@
+# A passenger rides to the top floor, then to floor 1, presses a floor that does
+# not exist, and finally returns to the ground floor. Ticks without a line send nothing.
+tick 10 Some(Request(3))
+tick 40 Some(Request(1))
+tick 70 Some(Request(5))
+tick 85 Some(Request(0))
