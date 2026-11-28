@@ -40,6 +40,7 @@ fn top(marks: Vec<Mark>) -> Scene {
         background: BG,
         marks,
         labels: vec![],
+        effects: vec![],
     }
 }
 
@@ -203,6 +204,7 @@ fn orbit_camera_projects_and_culls() {
         background: BG,
         marks: vec![near, behind],
         labels: vec![],
+        effects: vec![],
     })
     .unwrap();
     assert_eq!(px(&img, 320, 320), [255, 0, 0]);
@@ -227,6 +229,7 @@ fn labels_sit_in_their_corners() {
             corner: Corner::BottomRight,
             size: 16.0,
         }],
+        effects: vec![],
     };
     let img = render(&scene).unwrap();
     let lit = |x0: usize, y0: usize| {
@@ -250,6 +253,7 @@ fn limits() {
         background: BG,
         marks: vec![],
         labels: vec![],
+        effects: vec![],
     };
     assert!(render(&bad).is_err());
     let nan = mark("x", p(f64::NAN, 0.0, 0.0), Shape::Dot(1.0), RED);

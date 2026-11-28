@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 pub use program::Program;
 pub use value::Value;
 pub use vm::Fault;
-pub use world::World;
+pub use world::{Snapshot, World};
 
 /// Checks and compiles a project. On failure returns rendered diagnostics.
 pub fn build(files: &BTreeMap<String, String>) -> Result<Program, String> {

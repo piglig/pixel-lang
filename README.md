@@ -18,7 +18,7 @@ PixelLang is a deterministic language for spatial simulations. Write a world and
 | M2 Language frontend and `view` | Done: `crates/pxl` (parser, type checker, `flow`, `view`), `pixel check` |
 | M2b Bytecode compiler and VM | Done: `crates/pxvm`, `pixel run`, `pixel scene` |
 | M3 Reference rasterizer and covers | Done: `crates/pxr`, covers in `pixel pack`, `pixel render`, cover check in `pixel verify` |
-| M4 Studio player | Next |
+| M4 Player | Browser player done: `crates/pxweb` (WebAssembly runtime), `player/` (WebGL2), `pixel play`. VS Code panel next |
 | M5 Replay and forking | Planned |
 | M6 Web player and gallery | Planned |
 
@@ -36,6 +36,15 @@ target/release/pixel unpack world.png -o recovered
 ```
 
 A project directory holds `cartridge.json` (the manifest), `src/**.pxl` and optionally `input/**`. Run `pixel help` for the layout.
+
+## Play in the browser
+
+```sh
+cargo build --release --target wasm32-unknown-unknown -p pxweb   # once: the player runtime
+target/release/pixel play examples/tidepool
+```
+
+`pixel play` writes one self-contained HTML file (runtime, player and cartridge inside) and opens it. Drop any other cartridge PNG onto the page to switch. Space plays and pauses, the right arrow steps one tick, and the timeline scrubs back and forth by replaying from checkpoints.
 
 ## Documents
 

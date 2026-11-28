@@ -18,7 +18,7 @@ PixelLang 是确定性的空间模拟语言。写一个世界和它的规则，�
 | M2 语言前端与 `view` | 已完成：`crates/pxl`（语法分析、类型检查、`flow`、`view`），`pixel check` |
 | M2b 字节码编译器与虚拟机 | 已完成：`crates/pxvm`，`pixel run`、`pixel scene` |
 | M3 参考光栅化器与封面 | 已完成：`crates/pxr`，`pixel pack` 生成封面，`pixel render`，`pixel verify` 复核封面 |
-| M4 Studio 播放器 | 下一步 |
+| M4 播放器 | 浏览器播放器已完成：`crates/pxweb`（WebAssembly 运行时）、`player/`（WebGL2）、`pixel play`。VS Code 面板待做 |
 | M5 回放与分叉 | 计划中 |
 | M6 网页播放器与画廊 | 计划中 |
 
@@ -36,6 +36,15 @@ target/release/pixel unpack world.png -o recovered
 ```
 
 项目目录包含 `cartridge.json`（清单）、`src/**.pxl`，以及可选的 `input/**`。运行 `pixel help` 查看完整布局。
+
+## 在浏览器里播放
+
+```sh
+cargo build --release --target wasm32-unknown-unknown -p pxweb   # 只需一次：构建播放器运行时
+target/release/pixel play examples/tidepool
+```
+
+`pixel play` 生成一个自包含的 HTML 文件（运行时、播放器和卡带都在里面）并打开它。把其他卡带 PNG 拖到页面上即可切换。空格键播放或暂停，右方向键前进一个 tick；时间线可以来回拖动，播放器会从检查点重放到目标位置。
 
 ## 文档
 

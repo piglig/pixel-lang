@@ -520,3 +520,16 @@ fn program_shape() {
     assert_eq!(program.views.len(), 1);
     assert!(!program.views[0].takes_output);
 }
+
+#[test]
+fn snapshots_replay_exactly() {
+    let mut w = example_world("tidepool", "Pond");
+    outputs(&mut w, 10);
+    let snap = w.snapshot();
+    outputs(&mut w, 30);
+    let at40 = w.program().show(w.state());
+    w.restore(&snap);
+    assert_eq!(w.tick(), 10);
+    outputs(&mut w, 30);
+    assert_eq!(w.program().show(w.state()), at40);
+}

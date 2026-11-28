@@ -14,6 +14,7 @@ usage:
   pixel run <project-dir | cartridge.png> [--ticks N]      print each tick's output (default 20 ticks)
   pixel scene <project-dir | cartridge.png> [--ticks N]    print the view's Scene (default: the cover tick)
   pixel render <project-dir | cartridge.png> [--ticks N] -o <frame.png>   render the view to a PNG
+  pixel play <project-dir | cartridge.png> [-o player.html]   open the cartridge in the browser player
   pixel inspect <cartridge.png>
   pixel verify <cartridge.png>
   pixel keygen -o <key-file>
@@ -122,6 +123,7 @@ fn run(args: &[String]) -> Result<ExitCode, Failure> {
         "run" => run_world(&one(&a)?, a.ticks.unwrap_or(20), false),
         "scene" => run_world(&one(&a)?, a.ticks.unwrap_or(u64::MAX), true),
         "render" => render_frame(&one(&a)?, a.ticks, &output(&a)?),
+        "play" => play(&one(&a)?, a.output.as_deref()),
         "inspect" => inspect(&one(&a)?),
         "verify" => verify(&one(&a)?),
         "keygen" => keygen(&output(&a)?),
@@ -294,7 +296,8 @@ fn check(path: &Path) -> Result<ExitCode, Failure> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn pack(project: &Path, out: &Path, sign_key: Option<&Path>) -> Result<ExitCode, Failure> {
+/// Checks a project, renders its cover and returns the cartridge PNG.
+fn pack_bytes(project: &Path, sign_key: Option<&Path>) -> Result<(Cartridge, Vec<u8>), Failure> {
     let mut cart = load_project(project)?;
     check_sources(&cart)?;
     if let Some(key_path) = sign_key {
@@ -307,6 +310,11 @@ fn pack(project: &Path, out: &Path, sign_key: Option<&Path>) -> Result<ExitCode,
         pxc::image::TITLE_RGB,
     );
     let png = pxc::pack_with_title(&cart, &cover, Some(&title))?;
+    Ok((cart, png))
+}
+
+fn pack(project: &Path, out: &Path, sign_key: Option<&Path>) -> Result<ExitCode, Failure> {
+    let (cart, png) = pack_bytes(project, sign_key)?;
     write_new(out, &png)?;
     println!(
         "packed {} ({} bytes, {} source files)",
@@ -572,5 +580,103 @@ fn keygen(out: &Path) -> Result<ExitCode, Failure> {
         .map_err(|e| Failure::Other(format!("no system randomness: {e}")))?;
     write_new(out, format!("{}\n", hex(&seed)).as_bytes())?;
     println!("wrote secret key {}; keep it private", out.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+const PLAYER_HTML: &str = include_str!("../../../player/index.html");
+const PLAYER_JS: &str = include_str!("../../../player/player.js");
+
+fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(T[(n >> (18 - 6 * i)) as usize & 63] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// The player runtime: `PIXEL_WASM`, next to this executable, or a build in `target/`.
+fn find_player_wasm() -> Result<Vec<u8>, Failure> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(p) = std::env::var("PIXEL_WASM") {
+        candidates.push(PathBuf::from(p));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let mut dir = exe.parent().map(Path::to_path_buf);
+        if let Some(d) = &dir {
+            candidates.push(d.join("pixel-player.wasm"));
+        }
+        while let Some(d) = dir {
+            candidates.push(d.join("wasm32-unknown-unknown/release/pxweb.wasm"));
+            candidates.push(d.join("target/wasm32-unknown-unknown/release/pxweb.wasm"));
+            dir = d.parent().map(Path::to_path_buf);
+        }
+    }
+    for c in &candidates {
+        if let Ok(bytes) = fs::read(c) {
+            return Ok(bytes);
+        }
+    }
+    Err(Failure::Other(
+        "the player runtime is not built; run `cargo build --release --target wasm32-unknown-unknown -p pxweb` or set PIXEL_WASM".into(),
+    ))
+}
+
+fn play(path: &Path, out: Option<&Path>) -> Result<ExitCode, Failure> {
+    let (title, png) = if path.is_dir() {
+        let (cart, png) = pack_bytes(path, None)?;
+        (cart.manifest.title, png)
+    } else {
+        let bytes = fs::read(path).map_err(io(path))?;
+        let cart = pxc::load(&bytes)?.cartridge;
+        (cart.manifest.title, bytes)
+    };
+    let wasm = find_player_wasm()?;
+    let html = PLAYER_HTML
+        .replace("%%WASM%%", &base64(&wasm))
+        .replace("%%CART%%", &base64(&png))
+        .replace("%%PLAYER%%", PLAYER_JS);
+    let target = match out {
+        Some(p) => p.to_path_buf(),
+        None => {
+            let safe: String = title
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() {
+                        c.to_ascii_lowercase()
+                    } else {
+                        '-'
+                    }
+                })
+                .collect();
+            std::env::temp_dir().join(format!("pixel-play-{safe}.html"))
+        }
+    };
+    fs::write(&target, html).map_err(io(&target))?;
+    println!("player written to {}", target.display());
+    if out.is_none() {
+        let opened = if cfg!(target_os = "windows") {
+            std::process::Command::new("cmd")
+                .args(["/C", "start", ""])
+                .arg(&target)
+                .status()
+        } else if cfg!(target_os = "macos") {
+            std::process::Command::new("open").arg(&target).status()
+        } else {
+            std::process::Command::new("xdg-open").arg(&target).status()
+        };
+        if !opened.is_ok_and(|s| s.success()) {
+            println!("open it in a browser to play");
+        }
+    }
     Ok(ExitCode::SUCCESS)
 }

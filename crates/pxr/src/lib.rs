@@ -83,13 +83,24 @@ pub struct Label {
     pub size: f64,
 }
 
+/// One-off visual effects. The reference rasterizer does not draw them; players animate them.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    Burst { at: P3, color: Rgb, count: i64 },
+    Pulse { key: String },
+    Ring { at: P3, color: Rgb },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
     pub camera: Camera,
     pub background: Rgb,
     pub marks: Vec<Mark>,
     pub labels: Vec<Label>,
+    pub effects: Vec<Effect>,
 }
+
+pub const MAX_EFFECTS: usize = 256;
 
 // ---- reading a Scene value ----
 
@@ -207,6 +218,13 @@ impl<'p> Reader<'p> {
             background: self.color(self.field(v, "background")?)?,
             marks: marks.iter().map(|m| self.mark(m)).collect::<R<_>>()?,
             labels: labels.iter().map(|l| self.label(l)).collect::<R<_>>()?,
+            effects: {
+                let effects = self.list(self.field(v, "effects")?)?;
+                if effects.len() > MAX_EFFECTS {
+                    return Err(format!("a scene may hold at most {MAX_EFFECTS} effects"));
+                }
+                effects.iter().map(|e| self.effect(e)).collect::<R<_>>()?
+            },
         })
     }
 
@@ -239,6 +257,28 @@ impl<'p> Reader<'p> {
                 glow: self.float(self.field(style, "glow")?)?.clamp(0.0, 1.0),
                 opacity: self.float(self.field(style, "opacity")?)?.clamp(0.0, 1.0),
             },
+        })
+    }
+
+    fn effect(&self, v: &Value) -> R<Effect> {
+        let (name, f) = self.variant(v)?;
+        Ok(match name {
+            "Burst" => Effect::Burst {
+                at: self.p3(&f[0])?,
+                color: self.color(&f[1])?,
+                count: match &f[2] {
+                    Value::Int(i) => (*i).clamp(0, 256),
+                    other => return Err(format!("expected int, found {}", other.kind())),
+                },
+            },
+            "Pulse" => Effect::Pulse {
+                key: self.text(&f[0])?,
+            },
+            "Ring" => Effect::Ring {
+                at: self.p3(&f[0])?,
+                color: self.color(&f[1])?,
+            },
+            other => return Err(format!("unknown effect {other}")),
         })
     }
 

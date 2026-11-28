@@ -107,6 +107,10 @@ impl Checked {
 /// Runs on its own thread with a large stack: nesting is bounded by
 /// [`parser::MAX_DEPTH`], and the checker recurses a few frames per level.
 pub fn check(files: &BTreeMap<String, String>) -> Checked {
+    // WebAssembly has no threads; its stack size is set at link time instead.
+    if cfg!(target_arch = "wasm32") {
+        return check_on_this_thread(files);
+    }
     let files = files.clone();
     std::thread::Builder::new()
         .name("pxl-check".into())

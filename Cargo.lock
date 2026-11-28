@@ -341,6 +341,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pxweb"
+version = "0.2.0"
+dependencies = [
+ "pxc",
+ "pxl",
+ "pxr",
+ "pxvm",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"

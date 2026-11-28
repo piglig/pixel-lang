@@ -11,6 +11,19 @@ use crate::vm::{self, Env, Fault};
 /// Instructions one step or one view call may execute.
 pub const DEFAULT_BUDGET: u64 = 200_000_000;
 
+#[derive(Clone)]
+pub struct Snapshot {
+    state: Value,
+    last_output: Option<Value>,
+    tick: i64,
+}
+
+impl Snapshot {
+    pub fn tick(&self) -> i64 {
+        self.tick
+    }
+}
+
 pub struct World {
     program: Rc<Program>,
     flow: u32,
@@ -87,6 +100,23 @@ impl World {
 
     pub fn last_output(&self) -> Option<&Value> {
         self.last_output.as_ref()
+    }
+
+    /// Everything needed to come back to this tick later: cheap, as values are shared.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            state: self.state.clone(),
+            last_output: self.last_output.clone(),
+            tick: self.tick,
+        }
+    }
+
+    /// Returns to a snapshot of this world. Stepping from there replays exactly.
+    pub fn restore(&mut self, s: &Snapshot) {
+        self.state = s.state.clone();
+        self.last_output = s.last_output.clone();
+        self.tick = s.tick;
+        self.log.clear();
     }
 
     /// Log lines written so far, removed from the world.

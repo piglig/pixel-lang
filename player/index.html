@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PixelLang Player</title>
+<style>
+/* VOICE: a quiet console around a bright world; the world is the only thing that glows
+   IDEA: a cartridge slot: drop a PNG in, it boots, and the tape of time runs underneath
+   PICTURE: the live 640x640 world, as large as the window allows
+   COLOUR and TYPE: deep slate housing, one amber accent for time; system UI type, monospace for data
+   LAYOUT: world left, inspector right; stacks under 900px */
+:root{color-scheme:dark;--bg:#0b0f13;--panel:#11171d;--line:#1f2a33;--ink:#dfe8e6;--mute:#8a9ba0;--accent:#ffb347;--bad:#ff6b6b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;padding:16px 20px 10px}
+h1{margin:0;font-size:22px;font-weight:650;letter-spacing:.01em}
+#author{color:var(--mute)}
+#meta{margin-left:auto;color:var(--mute);font:13px ui-monospace,Consolas,monospace}
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;padding:0 20px 20px}
+#stage{position:relative;aspect-ratio:1;width:100%;max-width:min(100%,calc(100vh - 170px));margin:0 auto;border-radius:10px;overflow:hidden;background:#000;box-shadow:0 0 0 1px var(--line),0 20px 60px -20px #000}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%}
+#drop{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px;color:var(--mute);background:#0b0f13;border:2px dashed var(--line);border-radius:10px}
+#drop[hidden]{display:none}
+#drop.over{border-color:var(--accent);color:var(--ink)}
+#drop strong{color:var(--ink);font-size:18px}
+#drop img{max-width:180px;border-radius:6px;box-shadow:0 0 0 1px var(--line)}
+.controls{display:flex;align-items:center;gap:10px;margin:12px auto 0;max-width:min(100%,calc(100vh - 170px))}
+button,select{min-height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:inherit;cursor:pointer}
+button:hover,select:hover{border-color:#2f3e49}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#play{min-width:84px;background:var(--accent);color:#1a1205;border-color:transparent;font-weight:600}
+#timeline{flex:1;accent-color:var(--accent);height:28px}
+#tick{font:13px ui-monospace,Consolas,monospace;color:var(--mute);min-width:84px;text-align:right}
+aside{display:flex;flex-direction:column;gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.tabs{display:flex;border-bottom:1px solid var(--line)}
+.tabs button{flex:1;border:0;border-radius:0;background:none;color:var(--mute);min-height:40px}
+.tabs button[aria-selected=true]{color:var(--ink);box-shadow:inset 0 -2px var(--accent)}
+pre{margin:0;padding:12px 14px;font:12.5px/1.55 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:calc(100vh - 260px);overflow:auto}
+#files{display:flex;gap:6px;flex-wrap:wrap;padding:10px 12px 0}
+#files button{min-height:30px;padding:0 10px;font-size:13px}
+#files button[aria-pressed=true]{border-color:var(--accent)}
+#fault{display:none;color:var(--bad);border-color:#5a2a2a}
+#fault pre{color:#ffb3b3}
+.empty{color:var(--mute);font-style:italic}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}pre{max-height:320px}}
+@media(prefers-reduced-motion:reduce){#stage{box-shadow:0 0 0 1px var(--line)}}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">PixelLang Player</h1>
+  <span id="author"></span>
+  <span id="meta"></span>
+</header>
+<main>
+  <section>
+    <div id="stage">
+      <canvas id="gl" aria-label="The running world"></canvas>
+      <canvas id="text" aria-hidden="true"></canvas>
+      <label id="drop">
+        <img id="cover" alt="" hidden>
+        <strong>Drop a cartridge here</strong>
+        <span>or click to choose a PixelLang PNG</span>
+        <input id="file" type="file" accept="image/png" hidden>
+      </label>
+    </div>
+    <div class="controls">
+      <button id="play" disabled>Play</button>
+      <button id="stepbtn" disabled title="Advance one tick">Step</button>
+      <select id="speed" aria-label="Speed">
+        <option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+      </select>
+      <input id="timeline" type="range" min="0" max="0" value="0" aria-label="Timeline" disabled>
+      <span id="tick">tick 0</span>
+    </div>
+  </section>
+  <aside>
+    <div class="card" id="fault"><pre id="faulttext"></pre></div>
+    <div class="card">
+      <div class="tabs" role="tablist">
+        <button role="tab" aria-selected="true" data-tab="output">Output</button>
+        <button role="tab" aria-selected="false" data-tab="log">Log</button>
+        <button role="tab" aria-selected="false" data-tab="source">Source</button>
+      </div>
+      <div id="files" hidden></div>
+      <pre id="panel" class="empty">Load a cartridge to see its output.</pre>
+    </div>
+  </aside>
+</main>
+<script>const PIXEL_WASM = "%%WASM%%"; const PIXEL_CART = "%%CART%%";</script>
+<script>%%PLAYER%%</script>
+</body>
+</html>
