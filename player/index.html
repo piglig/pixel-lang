@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PixelLang Player</title>
 <style>
+[hidden]{display:none !important}
 /* VOICE: a quiet console around a bright world; the world is the only thing that glows
    IDEA: a cartridge slot: drop a PNG in, it boots, and the tape of time runs underneath
    PICTURE: the live 640x640 world, as large as the window allows
@@ -50,7 +51,8 @@ h2{margin:0 0 8px;font-size:14px;font-weight:600}
 #evbuttons{display:flex;flex-direction:column;gap:6px}
 .ev{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .ev button{min-height:34px}
-.ev input{width:72px}
+.ev input{width:60px}
+.ev label{display:flex;align-items:center;gap:4px;color:var(--mute);font:12px ui-monospace,Consolas,monospace}
 input[type=text],input:not([type]),.ev input{min-height:34px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:13px ui-monospace,Consolas,monospace}
 #evform{display:flex;gap:6px;margin-top:8px}
 #evform input{flex:1}
@@ -115,7 +117,7 @@ main[hidden]{display:none}
     <div class="card pad" id="eventcard" hidden>
       <h2>Events <span id="evtick" class="hint"></span></h2>
       <div id="evbuttons"></div>
-      <form id="evform"><input id="evtext" placeholder="Some(Request(2))" aria-label="Event text" spellcheck="false"><button>Send</button></form>
+      <form id="evform"><input id="evtext" placeholder="event" aria-label="Event text" spellcheck="false"><button>Send</button></form>
       <p id="evmsg" class="hint"></p>
       <ol id="evlist"></ol>
     </div>

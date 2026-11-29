@@ -500,7 +500,8 @@ fn starlings_stay_aloft() {
     let view = w.view("main.pxl", "FlockView").unwrap();
     let scene = w.program().show(&view);
     assert!(
-        scene.starts_with("Scene{camera: Orbit(Point3{x: 0.0, y: 14.0, z: 0.0}, 70.0, 90.0, 18.0)"),
+        scene
+            .starts_with("Scene{camera: Orbit(Point3{x: 0.0, y: 16.0, z: 0.0}, 100.0, 90.0, 20.0)"),
         "{scene}"
     );
 }

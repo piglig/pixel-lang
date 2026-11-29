@@ -7,5 +7,5 @@
   "tickRate": 20,
   "flow": "Flock",
   "view": "FlockView",
-  "cover": { "tick": 200, "color": "#1b2433" }
+  "cover": { "tick": 240, "color": "#1b2433" }
 }

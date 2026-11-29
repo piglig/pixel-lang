@@ -368,10 +368,12 @@ class Player {
     this.update();
   }
 
-  fault(msg) {
+  /// Shows or clears an error. A runtime fault pauses, since the next step would fail the same
+  /// way; a failed rebuild does not, because the last good version keeps running.
+  fault(msg, pause = true) {
     $("fault").style.display = msg ? "block" : "none";
     $("faulttext").textContent = msg || "";
-    if (msg) this.setPlaying(false);
+    if (msg && pause) this.setPlaying(false);
   }
 
   setPlaying(on) {
@@ -448,6 +450,7 @@ class Player {
     const box = $("evbuttons");
     box.innerHTML = "";
     const params = this.info.stepParams;
+    $("evtext").placeholder = "event";
     // Buttons only when there is one parameter: an enum, possibly inside an Option.
     if (params.length !== 1) return;
     const p = params[0];
@@ -461,9 +464,19 @@ class Player {
       btn.type = "button";
       btn.textContent = v.name;
       const controls = v.fields.map((f) => controlFor(f.type));
-      controls.forEach((c, i) => { c.el.setAttribute("aria-label", v.fields[i].name); c.el.title = v.fields[i].name; });
-      btn.onclick = () => this.send(wrap(controls.length ? `${v.name}(${controls.map((c) => c.text()).join(", ")})` : v.name));
-      row.append(btn, ...controls.map((c) => c.el));
+      // Each input carries its field name, so `Startle [x] [y] [z]` reads as such.
+      const fields = controls.map((c, i) => {
+        const label = document.createElement("label");
+        const name = document.createElement("span");
+        name.textContent = v.fields[i].name;
+        label.append(name, c.el);
+        return label;
+      });
+      const literal = () => wrap(controls.length ? `${v.name}(${controls.map((c) => c.text()).join(", ")})` : v.name);
+      btn.onclick = () => this.send(literal());
+      row.append(btn, ...fields);
+      // The text box shows how the first event is written.
+      if (v === inner.variants[0]) $("evtext").placeholder = literal();
       box.append(row);
     }
   }
@@ -796,9 +809,14 @@ async function main() {
     player.tab = b.dataset.tab; $("files").hidden = player.tab !== "source"; player.update();
   });
   document.addEventListener("keydown", (e) => {
-    if (!player.info || ["SELECT", "BUTTON", "INPUT"].includes(e.target.tagName)) return;
-    if (e.code === "Space") { e.preventDefault(); player.setPlaying(!player.playing); }
-    if (e.code === "ArrowRight") stepOnce();
+    // Text fields and menus keep their keys. On a button, Space would click it again (after
+    // clicking an event button, Space would resend the event), so the shortcuts win there.
+    if (!player.info || ["SELECT", "INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
+    if (e.code === "Space") { e.preventDefault(); if (!e.repeat) player.setPlaying(!player.playing); }
+    if (e.code === "ArrowRight") { e.preventDefault(); stepOnce(); }
+  });
+  document.addEventListener("keyup", (e) => {
+    if (e.code === "Space" && e.target.tagName === "BUTTON") e.preventDefault();
   });
   if (PIXEL_CART && !PIXEL_CART.startsWith("%%")) open(b64(PIXEL_CART));
   if (PIXEL_WATCH === "1") watch(player);
@@ -857,7 +875,7 @@ function watch(player) {
   const fetchCart = async () => {
     const r = await fetch("/cart", { cache: "no-store" });
     if (!r.ok) {
-      player.fault(`Build failed; still running the last version.\n\n${await r.text()}`);
+      player.fault(`Build failed; still running the last version.\n\n${await r.text()}`, false);
       status.dataset.live = "error";
       return;
     }

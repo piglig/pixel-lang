@@ -6,8 +6,8 @@ import "std/collections.pxl" as c
 // The flock keeps inside a soft box above the ground, and the camera circles it.
 
 const Birds = 140
-const Sight = 7.0
-const Personal = 2.2
+const Sight = 8.0
+const Personal = 3.2
 const Edge = 30.0
 const Floor = 6.0
 const Ceiling = 34.0
@@ -126,13 +126,13 @@ fn Draw(e: Entity[Bird]) -> [v.Mark] {
             key: e.id.key,
             at: e.position,
             heading: .Some(e.payload.velocity),
-            shape: .Capsule(0.25, 0.9),
+            shape: .Capsule(0.4, 1.4),
             style: v.Flat(v.Hsl(210.0 + h * 40.0, 0.5, 0.75 - h * 0.35))
         },
         v.Mark{
             key: e.id.key + "-shadow",
             at: Point3{x: e.position.x, z: e.position.z},
-            shape: .Dot(0.3),
+            shape: .Dot(0.45),
             style: v.Style{fill: v.Rgb(10, 14, 20), opacity: 0.35}
         }
     ]
@@ -144,7 +144,7 @@ export view FlockView(s: Flock.State, height: Flock.Output) -> v.Scene {
         for m in Draw(e) { marks.append(m) }
     }
     return v.Scene{
-        camera: .Orbit(Point3{y: 14.0}, 70.0, float(s.turn) * 0.3, 18.0),
+        camera: .Orbit(Point3{y: 16.0}, 100.0, float(s.turn) * 0.3, 20.0),
         background: v.Rgb(27, 36, 51),
         marks,
         labels: [v.Label{text: "starlings " + string(s.sky.size()) + "  height " + string(round(height))}]
