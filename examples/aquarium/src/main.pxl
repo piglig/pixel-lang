@@ -4,21 +4,20 @@ import "std/collections.pxl" as c
 // A side view of a tank: x runs left to right, z top to bottom; the camera shows 42 by 42 units.
 // Fish swim back and forth, crabs walk the sand, bubbles rise from the weeds and pop.
 
-record Fish { vx: float64, depth: float64, phase: float64 }
+record Fish { vx: float, depth: float, phase: float }
 
-enum Kind { Fish(fish: Fish), Crab(vx: float64), Bubble(vz: float64), Weed }
+enum Kind { Fish(fish: Fish), Crab(vx: float), Bubble(vz: float), Weed }
 
 fn Tank() -> Space[Kind, bool] {
-    var r = Rng(seed())
     var tank: Space[Kind, bool] = Space()
     for i in range(0, 7) {
-        let depth = r.float() * 26.0 - 14.0
-        let speed = 0.08 + r.float() * 0.12
+        let depth = random() * 26.0 - 14.0
+        let speed = 0.08 + random() * 0.12
         let vx = match i % 2 == 0 { true => speed, false => -speed }
-        tank = tank.insert("fish-" + string(i), Point3{x: r.float() * 36.0 - 18.0, y: 1.0, z: depth}, .Fish(Fish{vx, depth, phase: r.float() * 6.28}))
+        tank = tank.insert("fish-" + string(i), Point3{x: random() * 36.0 - 18.0, y: 1.0, z: depth}, .Fish(Fish{vx, depth, phase: random() * 6.28}))
     }
     for i in range(0, 2) {
-        tank = tank.insert("crab-" + string(i), Point3{x: float64(i) * 20.0 - 10.0, y: 1.0, z: 17.0}, .Crab(0.05 + float64(i) * 0.03))
+        tank = tank.insert("crab-" + string(i), Point3{x: float(i) * 20.0 - 10.0, y: 1.0, z: 17.0}, .Crab(0.05 + float(i) * 0.03))
     }
     for i, x in [-17.0, -11.0, 4.0, 15.0] {
         tank = tank.insert("weed-" + string(i), Point3{x, y: 0.0, z: 15.2}, .Weed)
@@ -26,7 +25,7 @@ fn Tank() -> Space[Kind, bool] {
     return tank
 }
 
-fn Bounce(x: float64, vx: float64, limit: float64) -> float64 {
+fn Bounce(x: float, vx: float, limit: float) -> float {
     if (x > limit && vx > 0.0) || (x < -limit && vx < 0.0) { return -vx }
     return vx
 }
@@ -35,44 +34,37 @@ fn Bounce(x: float64, vx: float64, limit: float64) -> float64 {
 // surface pop. The output lists where they popped, for the view's ring effects.
 export flow Aquarium() -> [Point3] {
     state tank = Tank()
-    state rng = Rng(seed() + 9)
     state bubbles = 0
-    var r = rng
-    var after = tank
     var popped: [Point3] = []
     for e in tank.entities() {
         match e.payload {
             .Fish(f) => {
                 let vx = Bounce(e.position.x, f.vx, 19.0)
-                let z = f.depth + sin(f.phase + float64(tick) * 0.08) * 0.8
-                after = after.move(e.id, Point3{x: e.position.x + vx, y: 1.0, z}).setPayload(e.id, .Fish(f with {vx}))
+                let z = f.depth + sin(f.phase + float(tick) * 0.08) * 0.8
+                tank = tank.move(e.id, Point3{x: e.position.x + vx, y: 1.0, z}).setPayload(e.id, .Fish(f with {vx}))
             },
             .Crab(vx) => {
                 let turned = Bounce(e.position.x, vx, 18.0)
-                after = after.move(e.id, e.position + Vec3{x: turned, y: 0.0, z: 0.0}).setPayload(e.id, .Crab(turned))
+                tank = tank.move(e.id, e.position + Vec3{x: turned, y: 0.0, z: 0.0}).setPayload(e.id, .Crab(turned))
             },
             .Bubble(vz) => {
                 if e.position.z < -19.0 {
                     popped.append(e.position)
-                    after = after.remove(e.id)
+                    tank = tank.remove(e.id)
                 } else {
-                    let wobble = sin(float64(tick) * 0.3 + e.position.x) * 0.05
-                    after = after.move(e.id, e.position + Vec3{x: wobble, y: 0.0, z: vz})
+                    let wobble = sin(float(tick) * 0.3 + e.position.x) * 0.05
+                    tank = tank.move(e.id, e.position + Vec3{x: wobble, y: 0.0, z: vz})
                 }
             },
             .Weed => {}
         }
     }
-    var count = bubbles
     if tick % 9 == 0 {
         let weeds = c.Filter(tank.entities(), fn(e) = e.payload == Kind.Weed)
-        let from = weeds[r.int(0, len(weeds))].position
-        after = after.insert("bubble-" + string(count), from + Vec3{x: 0.0, y: 1.0, z: -2.0}, .Bubble(-0.25 - r.float() * 0.15))
-        count += 1
+        let from = weeds[randomInt(0, len(weeds))].position
+        tank = tank.insert("bubble-" + string(bubbles), from + Vec3{x: 0.0, y: 1.0, z: -2.0}, .Bubble(-0.25 - random() * 0.15))
+        bubbles += 1
     }
-    next tank = after
-    next rng = r
-    next bubbles = count
     output popped
 }
 

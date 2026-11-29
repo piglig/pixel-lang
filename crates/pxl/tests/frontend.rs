@@ -145,7 +145,7 @@ fn qualified_enums_across_modules() {
 fn type_errors() {
     err("fn f() -> int = \"x\"", "type.mismatch");
     err("fn f() -> int = 1 + 2.0", "type.mismatch");
-    err("fn f() -> float64 = 5.0 % 2.0", "type.operator");
+    err("fn f() -> float = 5.0 % 2.0", "type.operator");
     err("fn f() -> string = \"a\" - \"b\"", "type.bound");
     err("fn f() -> bool = [1] < [2]", "type.bound");
     err("fn f() { let xs = [] }", "type.infer");
@@ -237,7 +237,7 @@ fn mutability() {
     );
     ok("record R { a: [int] }\nfn f() -> R { var r = R{a: []}\n r.a.append(1)\n return r }");
     err(
-        "fn f() { var r = Rng(1)\n let g = fn() -> float64 = r.float() }",
+        "fn f() { var xs: [int] = []\n let g = fn() = xs.append(1) }",
         "type.mutate",
     );
 }
@@ -331,38 +331,36 @@ const VIEW_HEAD: &str = "import \"std/view.pxl\" as v\n";
 
 #[test]
 fn flow_rules() {
-    ok("flow F(n: int) -> int {\n state total = 0\n next total = total + n + tick\n output total\n}");
+    ok("flow F(n: int) -> int {\n state total = 0\n total = total + n + tick\n output total\n}");
+    // States are variables of the step, assignable anywhere in it.
+    ok("flow F(b: bool) -> int {\n state s = 0\n if b { s = 1 }\n s += 1\n output s\n}");
     err(
         "flow F() -> int {\n let x = 1\n state s = 0\n output x\n}",
         "flow.state",
     );
-    err(
-        "flow F() -> int {\n state s = 0\n next t = 1\n output s\n}",
-        "flow.next",
-    );
-    err(
-        "flow F() -> int {\n state s = 0\n next s = 1\n next s = 2\n output s\n}",
-        "flow.next",
-    );
     err("flow F() -> int {\n state s = 0\n}", "flow.output");
     err(
-        "flow F() -> int {\n state s = 0\n output s\n next s = 1\n}",
+        "flow F() -> int {\n state s = 0\n output s\n s = 1\n}",
         "flow.output",
     );
     err("flow F() -> int {\n return 1\n}", "flow.return");
     err(
-        "flow F(b: bool) -> int {\n state s = 0\n if b { next s = 1 }\n output s\n}",
+        "flow F(b: bool) -> int {\n state s = 0\n if b { output 1 }\n output s\n}",
         "flow.placement",
     );
     err("flow F(n: int) {\n state s = n\n}", "name.unknown");
     err("fn f() -> int = tick", "name.unknown");
-    err("flow F() {\n state s = 0\n s = 1\n}", "type.assign");
     err("flow F() {\n state xs = []\n}", "type.infer");
+    // `next` is gone: assigning the state is how it changes.
+    err(
+        "flow F() -> int {\n state s = 0\n next s = 1\n output s\n}",
+        "syntax.expected",
+    );
 }
 
 #[test]
 fn flow_state_type_is_usable() {
-    ok(&format!("{VIEW_HEAD}flow F() -> int {{\n state count = 0\n state names: [string] = []\n next count = count + 1\n output count\n}}\nfn Total(s: F.State) -> int = s.count + len(s.names)"));
+    ok(&format!("{VIEW_HEAD}flow F() -> int {{\n state count = 0\n state names: [string] = []\n count += 1\n output count\n}}\nfn Total(s: F.State) -> int = s.count + len(s.names)"));
 }
 
 #[test]
@@ -478,7 +476,7 @@ impl Rng {
 fn mutated_sources_never_panic() {
     let pieces = [
         "{", "}", "(", ")", "[", "]", ".", ",", "=", "=>", "?", "match ", "fn ", "with ", "\n",
-        "-", "\"", "_", "x", "1", "1.5", "state ", "next ", "output ",
+        "-", "\"", "_", "x", "1", "1.5", "state ", "output ",
     ];
     let mut rng = Rng(0xc0de);
     for name in ["elevator", "orders", "routes", "tidepool"] {
@@ -513,7 +511,7 @@ fn mutated_sources_never_panic() {
 
 #[test]
 fn constants() {
-    ok("const Size = 40\nconst Half: int = Size / 2\nconst Name = \"pool\" + \"!\"\nconst Big = Half > 10 && !false\nfn f() -> float64 = -Edge * 2.0\nconst Edge = 2.5");
+    ok("const Size = 40\nconst Half: int = Size / 2\nconst Name = \"pool\" + \"!\"\nconst Big = Half > 10 && !false\nfn f() -> float = -Edge * 2.0\nconst Edge = 2.5");
     let c = check(&[
         ("main.pxl", "import \"lib.pxl\" as lib\nconst Twice = lib.Shown * 2\nfn f() -> int = lib.Shown + Twice"),
         ("lib.pxl", "export const Shown = 3"),
@@ -541,8 +539,8 @@ fn constants() {
     err("const A = 1.5 % 1.0", "const.value");
     err("const A = 1e300 * 1e300", "const.value");
     err("const A = 1 + 2.0", "const.value");
-    err("const A: float64 = 1", "type.mismatch");
-    err("const A = 1\nfn f() -> float64 = A", "type.mismatch");
+    err("const A: float = 1", "type.mismatch");
+    err("const A = 1\nfn f() -> float = A", "type.mismatch");
     err("const A = 1\nfn f() -> int = A()", "type.call");
     err("const A = 1\nconst A = 2", "name.duplicate");
     err("const len = 1", "name.reserved");

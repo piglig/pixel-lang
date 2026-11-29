@@ -16,6 +16,7 @@ pub struct Snapshot {
     state: Value,
     last_output: Option<Value>,
     tick: i64,
+    random: u64,
 }
 
 impl Snapshot {
@@ -30,7 +31,8 @@ pub struct World {
     state: Value,
     last_output: Option<Value>,
     tick: i64,
-    seed: i64,
+    /// State of `random()`: part of the world, like the flow state.
+    random: u64,
     inputs: BTreeMap<String, String>,
     log: Vec<String>,
     pub budget: u64,
@@ -55,19 +57,20 @@ impl World {
             state: Value::Unit,
             last_output: None,
             tick: 0,
-            seed: seed as i64,
+            random: seed,
             inputs,
             log: Vec::new(),
             budget: DEFAULT_BUDGET,
         };
-        world.state = world.run(meta.init, vec![])?;
+        world.state = world.run(meta.init, vec![], true)?;
         Ok(world)
     }
 
-    fn run(&mut self, func: u32, args: Vec<Value>) -> Result<Value, Fault> {
+    /// Runs a function; `random` lets it draw from the world's random state.
+    fn run(&mut self, func: u32, args: Vec<Value>, random: bool) -> Result<Value, Fault> {
         let program = self.program.clone();
         let mut env = Env {
-            seed: self.seed,
+            random: if random { Some(&mut self.random) } else { None },
             tick: self.tick,
             inputs: &self.inputs,
             log: &mut self.log,
@@ -97,12 +100,18 @@ impl World {
         self.last_output.as_ref()
     }
 
+    /// The state of `random()`, which replays and forks carry along with the flow state.
+    pub fn random_state(&self) -> u64 {
+        self.random
+    }
+
     /// Everything needed to come back to this tick later: cheap, as values are shared.
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             state: self.state.clone(),
             last_output: self.last_output.clone(),
             tick: self.tick,
+            random: self.random,
         }
     }
 
@@ -111,6 +120,7 @@ impl World {
         self.state = s.state.clone();
         self.last_output = s.last_output.clone();
         self.tick = s.tick;
+        self.random = s.random;
         self.log.clear();
     }
 
@@ -134,12 +144,14 @@ impl World {
         call_args.extend(args);
         call_args.push(Value::Int(self.tick));
         let log_len = self.log.len();
-        let result = self.run(meta.step, call_args);
+        let random = self.random;
+        let result = self.run(meta.step, call_args, true);
         let (state, output) = match result {
             Ok(Value::Tuple(t)) if t.len() == 2 => (t[0].clone(), t[1].clone()),
             Ok(_) => return Err(Fault::new("internal: step returned no state")),
             Err(f) => {
                 self.log.truncate(log_len);
+                self.random = random;
                 return Err(f);
             }
         };
@@ -183,7 +195,7 @@ impl World {
             }
         }
         let log_len = self.log.len();
-        let r = self.run(meta.func, args);
+        let r = self.run(meta.func, args, false);
         // Views draw; they never add to the record.
         self.log.truncate(log_len);
         r

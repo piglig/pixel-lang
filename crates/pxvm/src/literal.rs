@@ -198,7 +198,7 @@ impl Parser<'_> {
         let t = self.number()?;
         match t.parse::<f64>() {
             Ok(f) if f.is_finite() => Ok(f),
-            _ => self.err(&format!("{t} is not a finite float64")),
+            _ => self.err(&format!("{t} is not a finite float")),
         }
     }
 

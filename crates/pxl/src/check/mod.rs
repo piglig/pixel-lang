@@ -531,14 +531,13 @@ impl Checker {
             }
             let simple = match name {
                 "int" => Some(Ty::Int),
-                "float64" => Some(Ty::Float),
+                "float" => Some(Ty::Float),
                 "bool" => Some(Ty::Bool),
                 "string" => Some(Ty::Str),
                 "EntityId" => Some(Ty::EntityId),
                 "LinkId" => Some(Ty::LinkId),
                 "Point3" => Some(Ty::Point3),
                 "Vec3" => Some(Ty::Vec3),
-                "Rng" => Some(Ty::Rng),
                 _ => None,
             };
             if let Some(t) = simple {
@@ -680,7 +679,7 @@ impl Checker {
                 _ => false,
             },
             Bound::Eq => match ty {
-                Ty::Fn(..) | Ty::Space(..) | Ty::Rng | Ty::Unit => false,
+                Ty::Fn(..) | Ty::Space(..) | Ty::Unit => false,
                 Ty::Param(g) => self.decls.generics[*g as usize].bound.is_some(),
                 Ty::Adt(id, args) => {
                     if seen.contains(id) {

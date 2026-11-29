@@ -34,7 +34,6 @@ pub enum Ty {
     LinkId,
     Point3,
     Vec3,
-    Rng,
     /// A generic parameter of the declaration being checked.
     Param(GenId),
     /// An inference variable.
@@ -221,7 +220,7 @@ impl Decls {
         };
         match ty {
             Ty::Int => "int".into(),
-            Ty::Float => "float64".into(),
+            Ty::Float => "float".into(),
             Ty::Bool => "bool".into(),
             Ty::Str => "string".into(),
             Ty::Unit => "unit".into(),
@@ -249,7 +248,6 @@ impl Decls {
             Ty::LinkId => "LinkId".into(),
             Ty::Point3 => "Point3".into(),
             Ty::Vec3 => "Vec3".into(),
-            Ty::Rng => "Rng".into(),
             Ty::Param(g) => self.generics[*g as usize].name.clone(),
             Ty::Var(_) => "_".into(),
             Ty::Error => "{error}".into(),

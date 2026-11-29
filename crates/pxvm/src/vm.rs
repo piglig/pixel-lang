@@ -56,7 +56,8 @@ impl Fault {
 
 /// What a running program may observe of its host.
 pub struct Env<'w> {
-    pub seed: i64,
+    /// The world's random state; None while a view runs.
+    pub random: Option<&'w mut u64>,
     pub tick: i64,
     pub inputs: &'w BTreeMap<String, String>,
     pub log: &'w mut Vec<String>,
@@ -75,10 +76,7 @@ type R<T> = Result<T, String>;
 fn float(v: Value) -> R<f64> {
     match v {
         Value::Float(f) => Ok(f),
-        other => Err(format!(
-            "internal: expected float64, found {}",
-            other.kind()
-        )),
+        other => Err(format!("internal: expected float, found {}", other.kind())),
     }
 }
 
@@ -86,7 +84,7 @@ pub fn finite(f: f64) -> R<f64> {
     if f.is_finite() {
         Ok(f)
     } else {
-        Err("float64 result is not finite (overflow, or an undefined operation such as 0/0)".into())
+        Err("float result is not finite (overflow, or an undefined operation such as 0/0)".into())
     }
 }
 
@@ -444,7 +442,7 @@ impl<'p> Vm<'p> {
                 }
                 Op::ArithFK(o, d, a, k) => {
                     let Value::Float(x) = reg!(a) else {
-                        return Err("internal: expected a float64".into());
+                        return Err("internal: expected a float".into());
                     };
                     reg!(d) = Value::Float(float_op(o, x, k)?);
                 }
@@ -477,7 +475,7 @@ impl<'p> Vm<'p> {
                 }
                 Op::NegF(d, a) => {
                     let Value::Float(x) = reg!(a) else {
-                        return Err("internal: expected a float64".into());
+                        return Err("internal: expected a float".into());
                     };
                     reg!(d) = Value::Float(-x);
                 }

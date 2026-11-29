@@ -9,13 +9,13 @@ PixelLang 是确定性的空间模拟语言：写一个世界和它的规则，�
 | 领域 | 内容 |
 | --- | --- |
 | 模块 | `import "path.pxl" as alias`，显式 `export` |
-| 基本类型 | `int`（64 位，溢出即故障）、`float64`（只允许有限值）、`bool`、`string`（UTF-8） |
+| 基本类型 | `int`（64 位，溢出即故障）、`float`（只允许有限值）、`bool`、`string`（UTF-8） |
 | 复合类型 | `[T]`、`map[K, V]`（按插入顺序迭代）、`record`、带载荷的 `enum`、`Option[T]`、`Result[T, E]`；全部是值语义 |
 | 常量与函数 | 编译时求值的顶层 `const`；具名函数、表达式函数、匿名函数与闭包、泛型函数与泛型 record/enum，参数类型可推断 |
 | 控制流 | `let` / `var`、`if`、`while`、`for ... in`、`break` / `continue`、带守卫和元组模式的穷尽 `match`、`?` 传播、`with` 更新 |
 | 空间 | `Space[T, L]`、`EntityId` / `LinkId`、`Entity[T]` / `Link[L]` 快照、`Point3` / `Vec3`（不再带坐标系参数）；查询与更新：`insert`、`get`、`move`、`setPayload`、`remove`、`connect`、`disconnect`、`setLinkPayload`、`neighbors`、`outgoing`、`incoming`、`entities`、`links`、`size` |
-| 时间 | `flow Name(event) -> Output`：`state` / `next` / `output`，参数就是每个 tick 的事件，由宿主按 tick 推进，主体内可读 `tick`；PixelLang 代码不能自己实例化或推进 flow |
-| 新增 | `view`；`Rng` 与 `seed()`（确定性随机数）；`log`（确定性日志，写进回放）；记录字段默认值；任何支持 `==` 的类型（包括记录）都可以做 map 键；泛型约束简化为 `Eq` / `Ord` / `Num` |
+| 时间 | `flow Name(event) -> Output`：`state` / `output`，参数就是每个 tick 的事件；状态是 step 内的变量，结束时的值留到下一个 tick，由宿主按 tick 推进，主体内可读 `tick`；PixelLang 代码不能自己实例化或推进 flow |
+| 新增 | `view`；`random()` 与 `randomInt()`（确定性随机数，状态属于世界）；`log`（确定性日志，写进回放）；记录字段默认值；任何支持 `==` 的类型（包括记录）都可以做 map 键；泛型约束简化为 `Eq` / `Ord` / `Num` |
 | 标准库 | `std/collections`（`Map`、`Filter`、`Fold`、`Sorted`、`GroupBy` 等）与 `std/view`，二者都用 PixelLang 编写 |
 
 ## 删除
@@ -34,6 +34,9 @@ PixelLang 是确定性的空间模拟语言：写一个世界和它的规则，�
 | flow 自身的参数列表（`flow Pond() step(event)` 中的 `()`） | 代码不能实例化 flow，卡带入口也不能带参数，这组参数永远是空的；`step` 的参数直接成为 flow 的参数 |
 | 显式类型实参 `f::[T](x)`、`Space::[T, L]()` | 泛型由实参和上下文推断；推断不出来时给变量加类型标注，与空数组 `let xs: [int] = []` 的写法一致 |
 | `require(id)`、`requireLink(id)` | 与 `get` 重复；示例中没有用到，用 `get` 加 `match` 处理缺失 |
+| `Rng` 类型、`Rng(seed)`、`seed()`、`rng.int()` / `rng.float()` | `Rng` 是值类型，传给函数会悄悄复制，调用方的序列不前进，示例里因此出现过重复的随机数；还要在状态里保存 rng 并每步复制、写回。改为内置的 `random()` 和 `randomInt(lo, hi)`，状态由世界保存 |
+| `next name = value` 与"状态在本步内只读" | 每个状态都要先复制成 `var`，最后再 `next` 写回；现在状态本身就是 step 内的变量 |
+| 类型名 `float64` | `int` 也是 64 位却不叫 `int64`；统一为 `float` |
 | 项目清单、本地依赖包、项目测试框架 | 卡带清单取代项目清单；测试以后再设计成语言内的 `test` 声明 |
 | 完整的 Unicode 大小写与规范化表 | 字符串保留 UTF-8 存储和基本操作 |
 | Studio 调试协议、检查点与事件日志格式 | 由 M5 的回放与分叉重新设计 |

@@ -11,9 +11,9 @@ import "model.pxl" as model          // 相对当前文件
 import "std/view.pxl" as v           // 标准库：std/view.pxl、std/collections.pxl
 
 export const Edge = 20.0
-export record Fish { velocity: Vec3, size: float64 = 1.0 }
+export record Fish { velocity: Vec3, size: float = 1.0 }
 export enum Event { Feed(amount: int), Storm }
-export fn Speed(f: Fish) -> float64 = f.velocity.length()
+export fn Speed(f: Fish) -> float = f.velocity.length()
 export flow Pond(event: Option[Event]) -> int { ... }
 export view PondView(s: Pond.State, last: Pond.Output) -> v.Scene { ... }
 ```
@@ -25,7 +25,7 @@ export view PondView(s: Pond.State, last: Pond.Output) -> v.Scene { ... }
 | 类型 | 说明 |
 | --- | --- |
 | `int` | 64 位有符号整数，溢出属于执行故障；`/` 向零截断 |
-| `float64` | 只允许有限值 |
+| `float` | 只允许有限值 |
 | `bool`、`string` | 字符串为 UTF-8，`+` 拼接 |
 | `[T]`、`map[K, V]` | 值语义；map 按插入顺序迭代；键可以是任何支持 `==` 的类型，包括记录 |
 | `record`、`enum` | 名义类型，可带泛型参数；记录字段可以有默认值 |
@@ -34,16 +34,15 @@ export view PondView(s: Pond.State, last: Pond.Output) -> v.Scene { ... }
 | `Space[T, L]` | 空间快照：实体载荷 `T`，连接载荷 `L` |
 | `Entity[T]`、`Link[L]`、`EntityId`、`LinkId` | 快照中的对象与它们的身份 |
 | `Point3`、`Vec3` | 位置与位移，字段 `x`、`y`、`z` |
-| `Rng` | 确定性随机数生成器 |
 
-没有隐式转换，`int` 与 `float64` 不能混合运算，用 `float64(n)` 和 `int(x)` 转换。
+没有隐式转换，`int` 与 `float` 不能混合运算，用 `float(n)` 和 `int(x)` 转换。
 
 ## 声明
 
 ```pixellang
 const Count = 120                                       // 常量：编译时求值
-const Spacing: float64 = 40.0 / 3.0
-fn Area(w: float64, h: float64) -> float64 = w * h      // 表达式函数
+const Spacing: float = 40.0 / 3.0
+fn Area(w: float, h: float) -> float = w * h      // 表达式函数
 fn Clamp(n: int) -> int {                                // 块函数，每条路径都要 return
     if n < 0 { return 0 }
     return n
@@ -53,7 +52,7 @@ record Box[T] { value: T }
 enum Tree[T] { Leaf, Node(value: T, children: [Tree[T]]) }
 ```
 
-常量的值必须是字面量，或者对字面量和其他常量做运算（算术、比较、逻辑、字符串拼接），类型为 `int`、`float64`、`bool` 或 `string`。检查时就会算出结果，规则与运行时相同：整数溢出、除以零和非有限的浮点结果都是编译错误，常量之间不能循环引用。每次使用常量都直接编译成这个值。局部变量和模式中的绑定不能与常量同名，这样 `match n { Limit => ... }` 不会悄悄绑定一个新变量；要与常量比较，写成守卫 `x if x == Limit`。
+常量的值必须是字面量，或者对字面量和其他常量做运算（算术、比较、逻辑、字符串拼接），类型为 `int`、`float`、`bool` 或 `string`。检查时就会算出结果，规则与运行时相同：整数溢出、除以零和非有限的浮点结果都是编译错误，常量之间不能循环引用。每次使用常量都直接编译成这个值。局部变量和模式中的绑定不能与常量同名，这样 `match n { Limit => ... }` 不会悄悄绑定一个新变量；要与常量比较，写成守卫 `x if x == Limit`。
 
 约束的蕴含关系是 `Num` ⊃ `Ord` ⊃ `Eq`。`Eq` 允许 `==`，`Ord` 允许 `<`，`Num` 允许算术运算。泛型参数由实参和上下文推断，推断不出来时给变量加类型标注，如 `let xs: [int] = []`、`var world: Space[Fish, Road] = Space()`。
 
@@ -90,7 +89,7 @@ let label = match (status, event) {
 ```
 
 - 匿名函数：`fn(x) = x * 2`，或 `fn(a: int, b: int) -> int { return a + b }`。参数类型通常由上下文推断。
-- 修改接收者的方法只能用在 `var` 上：`xs.append(v)`、`table.remove(k)`、`rng.int(lo, hi)`、`rng.float()`。
+- 修改接收者的方法只能用在 `var` 上：`xs.append(v)`、`table.remove(k)`。
 
 ## 空间
 
@@ -113,7 +112,7 @@ let moved = world.move(id, Point3{x: 1.0, y: 0.0, z: 0.0})
 `neighbors` 在实体较多时使用均匀网格索引：同一个快照上的第一次查询建立索引，之后的查询只检查附近的格子。结果仍然按插入顺序返回，与逐个比较完全一致；移动、插入或删除实体会让索引失效。
 | `size()`、`linkCount()` | `int` |
 
-`Point3 - Point3` 得到 `Vec3`，`Point3 ± Vec3` 得到 `Point3`，`Vec3` 可以与 `Vec3` 加减，也可以乘除 `float64`。`p.distance(q)`、`v.dot(w)`、`v.length()`、`v.normalized()`。
+`Point3 - Point3` 得到 `Vec3`，`Point3 ± Vec3` 得到 `Point3`，`Vec3` 可以与 `Vec3` 加减，也可以乘除 `float`。`p.distance(q)`、`v.dot(w)`、`v.length()`、`v.normalized()`。
 
 ## flow：世界的规则
 
@@ -122,17 +121,19 @@ flow 的参数就是每个 tick 宿主传入的事件。宿主每个 tick 调用
 ```pixellang
 export flow Pond(event: Option[Event]) -> int {
     state fish = School(24)            // 状态声明必须写在最前面，只在创建时求值一次
-    state rng = Rng(seed())
-    var r = rng                        // 状态在本步内只读；复制到 var 再修改
-    let moved = Drift(fish, r)
-    next fish = moved                  // 每个状态最多设置一次，未设置的保持不变
-    next rng = r
-    output moved.size()                // 必须是最后一条语句
+    state fed = 0
+    match event {
+        .Some(.Feed(amount)) => { fed += amount },
+        _ => {}
+    }
+    fish = Drift(fish)                 // 状态就是本步的变量，step 结束时的值留到下一个 tick
+    output fish.size()                 // 必须是最后一条语句
 }
 ```
 
 - 本步内可以读取 `tick`（从 0 开始的步数）、flow 参数和全部状态；`state` 的初始值只能读取前面的状态，看不到 flow 参数。
-- `state` / `next` / `output` 只能出现在 flow 主体的顶层；flow 内不能 `return`。
+- 状态在本步内可以随意修改；step 发生故障时，所有修改连同本步抽取的随机数一起作废。需要本 tick 开始时的旧值，就先 `let old = fish`。
+- `state` / `output` 只能出现在 flow 主体的顶层；flow 内不能 `return`。
 - 编译器为每个 flow 生成记录类型 `Pond.State`（字段即全部状态），`Pond.Output` 是输出类型的别名。
 
 ## view：世界的样子
@@ -152,28 +153,28 @@ view 的第一个参数是某个 flow 的 `State`，可选的第二个参数是�
 | 函数 | 说明 |
 | --- | --- |
 | `len(x)` | 数组、map 或字符串的长度 |
-| `string(x)`、`int(x)`、`float64(x)` | 转换；`int` 向零截断 |
+| `string(x)`、`int(x)`、`float(x)` | 转换；`int` 向零截断 |
 | `abs`、`min`、`max`、`clamp` | 数值与可比较类型 |
-| `sqrt`、`sin`、`cos`、`atan2`、`exp`、`ln`、`floor`、`ceil`、`round` | `float64` 运算，各平台结果一致 |
+| `sqrt`、`sin`、`cos`、`atan2`、`exp`、`ln`、`floor`、`ceil`、`round` | `float` 运算，各平台结果一致 |
 | `range(a, b)` | `[a, a+1, ..., b-1]` |
 | `split(s, sep)`、`trim(s)`、`parseInt(s)`、`parseFloat(s)` | 文本处理；解析失败返回 `None` |
 | `inputText(path)` | 读取卡带 `INPT` 中的文件，返回 `Option[string]` |
-| `seed()`、`Rng(seed)` | 卡带种子与确定性随机数 |
+| `random()`、`randomInt(lo, hi)` | 确定性随机数：`[0, 1)` 的浮点数、`[lo, hi)` 的整数。只能在 flow 运行时调用（包括它调用的函数），view 中调用属于执行故障 |
 | `assert(cond, message)` | 条件不成立属于执行故障 |
 | `log(value)` | 确定性日志，写入回放记录 |
 
 ## 诊断
 
-每条诊断都带有稳定的代码，如 `type.mismatch`、`match.exhaustive`、`flow.next`，以及文件、行和列。用 `pixel check <项目目录或卡带>` 检查；`pixel pack` 打包前会自动检查。
+每条诊断都带有稳定的代码，如 `type.mismatch`、`match.exhaustive`、`flow.output`，以及文件、行和列。用 `pixel check <项目目录或卡带>` 检查；`pixel pack` 打包前会自动检查。
 
 ## 执行
 
 实现：`crates/pxvm`。编译器把检查过的程序翻译成寄存器式字节码，虚拟机逐 tick 运行。用 `pixel run` 打印每个 tick 的输出，用 `pixel scene` 打印 view 生成的 Scene。
 
-- **时序**：`output` 报告本 tick 的值；`next` 设置的状态从下一个 tick 起生效。宿主依次调用初始化（tick 0 之前，求值全部 `state`），然后每个 tick 调用一次 `step`。
+- **时序**：`output` 报告本 tick 的值；状态在 step 结束时的值从下一个 tick 起生效。宿主依次调用初始化（tick 0 之前，求值全部 `state`），然后每个 tick 调用一次 `step`。
 - **故障**：下列情况会让本次 step 失败，世界状态保持不变，并报告源码位置和调用栈：整数溢出、除以零、浮点结果不是有限值、下标越界、map 中没有该键、重复插入同一个键、删除仍有连接的实体、`assert` 不成立、调用嵌套超过 2000 层、超出指令预算（默认每次调用 2 亿条）。
 - **值语义的代价**：数组、map、记录和 Space 共享存储，写入时才复制。`x = x.update(...)`、`xs.append(v)`、`a.b[i] = v` 这类写法会直接原地修改，不复制整个值。
-- **确定性**：`sin`、`cos`、`exp`、`ln`、`atan2` 用纯 Rust 实现，不调用系统数学库；`Rng` 使用 splitmix64；浮点数按最短往返格式打印。
+- **确定性**：`sin`、`cos`、`exp`、`ln`、`atan2` 用纯 Rust 实现，不调用系统数学库；`random()` 使用 splitmix64，以卡带种子开始，它的状态属于世界：快照、分叉和回放哈希都包含它；浮点数按最短往返格式打印。
 
 ## 渲染
 

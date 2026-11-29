@@ -40,8 +40,8 @@ pub enum Builtin {
     Trim,
     ParseInt,
     ParseFloat,
-    Seed,
-    RngNew,
+    Random,
+    RandomInt,
     SpaceNew,
 }
 
@@ -52,7 +52,7 @@ impl Builtin {
             "len" => Len,
             "string" => Str,
             "int" => Int,
-            "float64" => Float,
+            "float" => Float,
             "abs" => Abs,
             "min" => Min,
             "max" => Max,
@@ -74,7 +74,8 @@ impl Builtin {
             "trim" => Trim,
             "parseInt" => ParseInt,
             "parseFloat" => ParseFloat,
-            "seed" => Seed,
+            "random" => Random,
+            "randomInt" => RandomInt,
             _ => return None,
         })
     }
@@ -110,8 +111,6 @@ pub enum Method {
     Dot,
     Length,
     Normalized,
-    RngInt,
-    RngFloat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -83,9 +83,9 @@ fn numbers() {
         eval("[int]", "[7 / 2, -7 / 2, -7 % 2, 7 % -2]"),
         "[3, -3, -1, 1]"
     );
-    assert_eq!(eval("float64", "0.1 + 0.2"), "0.30000000000000004");
+    assert_eq!(eval("float", "0.1 + 0.2"), "0.30000000000000004");
     assert_eq!(
-        eval("[float64]", "[1.0 / 4.0, 2.0, -0.5, 1e21]"),
+        eval("[float]", "[1.0 / 4.0, 2.0, -0.5, 1e21]"),
         "[0.25, 2.0, -0.5, 1e21]"
     );
     assert_eq!(
@@ -95,14 +95,11 @@ fn numbers() {
         ),
         "[2, -2, 3, 1, 9, 10]"
     );
-    assert_eq!(
-        eval("float64", "sqrt(16.0) + floor(1.5) + round(2.5)"),
-        "8.0"
-    );
+    assert_eq!(eval("float", "sqrt(16.0) + floor(1.5) + round(2.5)"), "8.0");
     assert!(fault("", "int", "9223372036854775807 + 1").contains("integer overflow"));
     assert!(fault("", "int", "1 / (2 - 2)").contains("division by zero"));
-    assert!(fault("", "float64", "1.0 / 0.0").contains("not finite"));
-    assert!(fault("", "float64", "ln(0.0)").contains("not finite"));
+    assert!(fault("", "float", "1.0 / 0.0").contains("not finite"));
+    assert!(fault("", "float", "ln(0.0)").contains("not finite"));
     assert!(fault("", "int", "int(1e300)").contains("does not fit"));
 }
 
@@ -125,7 +122,7 @@ fn strings_and_conversions() {
         eval("[Option[int]]", "[parseInt(\" 42 \"), parseInt(\"x\")]"),
         "[Some(42), None]"
     );
-    assert_eq!(eval("Option[float64]", "parseFloat(\"inf\")"), "None");
+    assert_eq!(eval("Option[float]", "parseFloat(\"inf\")"), "None");
     assert_eq!(
         eval("bool", "\"apple\" < \"banana\" && \"b\" > \"a\""),
         "true"
@@ -285,7 +282,7 @@ fn standard_collections() {
         ),
         "[Some(1), None]"
     );
-    assert_eq!(run(decls, "float64", "c.Sum([0.5, 1.5], 0.0)"), "2.0");
+    assert_eq!(run(decls, "float", "c.Sum([0.5, 1.5], 0.0)"), "2.0");
 }
 
 #[test]
@@ -331,7 +328,7 @@ fn Payload(s: Space[string, int], k: string) -> string = match s.get(s.entityId(
 fn Where(s: Space[string, int], k: string) -> Point3 = match s.get(s.entityId(k)) { .Some(e) => e.position, .None => Point3{x: -1.0, y: -1.0, z: -1.0} }";
     assert_eq!(run(decls, "[string]", "[Payload(S(), \"b\"), string(len(S().neighbors(S().entityId(\"a\"), 1.0))), string(S().outgoing(S().entityId(\"a\"))[0].payload)]"), "[\"B\", \"1\", \"7\"]");
     assert_eq!(run(decls, "[int]", "[S().size(), S().linkCount(), S().disconnect(S().linkId(\"ab\")).linkCount(), S().disconnect(S().linkId(\"ab\")).remove(S().entityId(\"a\")).size()]"), "[3, 1, 0, 2]");
-    assert_eq!(run(decls, "float64", "Where(S().move(S().entityId(\"c\"), Point3{x: 0.0, y: 3.0, z: 4.0}), \"c\").distance(Point3{x: 0.0, y: 0.0, z: 0.0})"), "5.0");
+    assert_eq!(run(decls, "float", "Where(S().move(S().entityId(\"c\"), Point3{x: 0.0, y: 3.0, z: 4.0}), \"c\").distance(Point3{x: 0.0, y: 0.0, z: 0.0})"), "5.0");
     assert_eq!(
         run(
             decls,
@@ -375,7 +372,7 @@ fn vectors() {
         "Vec3{x: 0.0, y: 4.0, z: 6.0}"
     );
     assert_eq!(
-        eval("float64", "Vec3{x: 3.0, y: 4.0, z: 0.0}.length()"),
+        eval("float", "Vec3{x: 3.0, y: 4.0, z: 0.0}.length()"),
         "5.0"
     );
     assert_eq!(
@@ -393,9 +390,9 @@ fn vectors() {
 
 #[test]
 fn flow_state_advances_and_faults_roll_back() {
-    let mut w = world("flow T(n: Option[int]) -> int {\n state total = 0\n let add = match n { .Some(x) => x, .None => 1 }\n assert(add >= 0, \"negative\")\n next total = total + add + tick\n output total\n}");
-    // `output` reports this tick's state; `next` takes effect from the following tick.
-    assert_eq!(outputs(&mut w, 3), ["0", "1", "3"]);
+    let mut w = world("flow T(n: Option[int]) -> int {\n state total = 0\n let add = match n { .Some(x) => x, .None => 1 }\n assert(add >= 0, \"negative\")\n total += add + tick\n output total\n}");
+    // A state is a variable of the step; its value at the end carries over to the next tick.
+    assert_eq!(outputs(&mut w, 3), ["1", "3", "6"]);
     let p = w.program().show(w.state());
     assert_eq!(p, "T.State{total: 6}");
     assert!(w
@@ -406,13 +403,13 @@ fn flow_state_advances_and_faults_roll_back() {
     let out = w
         .step(vec![pxvm::Value::some(pxvm::Value::Int(10))])
         .unwrap();
-    assert_eq!(w.program().show(&out), "6");
+    assert_eq!(w.program().show(&out), "19");
     assert_eq!(w.program().show(w.state()), "T.State{total: 19}");
 }
 
 #[test]
-fn rng_seed_and_log_are_deterministic() {
-    let src = "flow T() -> [int] {\n state rng = Rng(seed())\n var r = rng\n let a = r.int(0, 10)\n let b = r.int(-5, 5)\n log(\"drew \" + string(a))\n assert(r.float() < 1.0, \"float in [0, 1)\")\n next rng = r\n output [a, b]\n}";
+fn random_and_log_are_deterministic() {
+    let src = "flow T() -> [int] {\n let a = randomInt(0, 10)\n let b = randomInt(-5, 5)\n log(\"drew \" + string(a))\n assert(random() < 1.0, \"float in [0, 1)\")\n output [a, b]\n}";
     let run_once = || {
         let mut w = world(src);
         let outs = outputs(&mut w, 50);
@@ -426,6 +423,37 @@ fn rng_seed_and_log_are_deterministic() {
     assert!(log_a[0].starts_with("tick 0: drew "));
     let distinct: std::collections::BTreeSet<&String> = a.iter().collect();
     assert!(distinct.len() > 10, "the generator should vary: {a:?}");
+    // The cartridge seed starts the sequence.
+    let program = Rc::new(pxvm::build(&files(src)).unwrap());
+    let mut other = World::new(program, "main.pxl", "T", 99, BTreeMap::new()).unwrap();
+    assert_ne!(outputs(&mut other, 50), a);
+}
+
+#[test]
+fn random_state_travels_with_snapshots_and_faults() {
+    let src = "import \"std/view.pxl\" as v\nflow T(fail: Option[bool]) -> int {\n state drawn = randomInt(0, 1000)\n drawn = randomInt(0, 1000000)\n match fail { .Some(true) => { assert(false, \"asked to fail\") }, _ => {} }\n output drawn\n}\nview V(s: T.State) -> v.Scene = v.Scene{camera: .Top(Point3{x: random(), y: 0.0, z: 0.0}, 10.0), background: v.Rgb(0, 0, 0), marks: []}";
+    let idle = || vec![pxvm::Value::none()];
+    let fail = || vec![pxvm::Value::some(pxvm::Value::Bool(true))];
+    let mut plain = world(src);
+    let expected = outputs(&mut plain, 3);
+    let mut w = world(src);
+    let show = |w: &World, v: &pxvm::Value| w.program().show(v);
+    let first = w.step(idle()).unwrap();
+    assert_eq!(show(&w, &first), expected[0]);
+    let snap = w.snapshot();
+    let second = w.step(idle()).unwrap();
+    assert_eq!(show(&w, &second), expected[1]);
+    // A failed step draws nothing as far as the world is concerned.
+    assert!(w.step(fail()).is_err());
+    let third = w.step(idle()).unwrap();
+    assert_eq!(show(&w, &third), expected[2]);
+    // Going back to a snapshot replays the same draws.
+    w.restore(&snap);
+    let again = w.step(idle()).unwrap();
+    assert_eq!(show(&w, &again), expected[1]);
+    // A view draws what the state holds; it cannot draw random numbers.
+    let f = w.view("main.pxl", "V").unwrap_err();
+    assert!(f.message.contains("random()"), "{}", f.message);
 }
 
 #[test]
@@ -522,7 +550,7 @@ fn tidepool_is_deterministic_and_draws_every_fish() {
 fn program_shape() {
     let program: Program = pxvm::build(&example("tidepool")).unwrap();
     assert_eq!(program.flows.len(), 1);
-    assert_eq!(program.flows[0].states, ["pond", "rng"]);
+    assert_eq!(program.flows[0].states, ["pond"]);
     assert_eq!(program.views.len(), 1);
     assert!(!program.views[0].takes_output);
 }
@@ -544,7 +572,7 @@ fn snapshots_replay_exactly() {
 
 #[test]
 fn literals_round_trip_through_show() {
-    let src = "enum Cmd { Go(steps: int, why: string), Stop }\nrecord Pos { at: Point3, tags: [string], seen: map[string, bool] }\nflow T(c: Option[Cmd], p: Pos, r: Result[float64, Cmd]) -> int {\n output 0\n}";
+    let src = "enum Cmd { Go(steps: int, why: string), Stop }\nrecord Pos { at: Point3, tags: [string], seen: map[string, bool] }\nflow T(c: Option[Cmd], p: Pos, r: Result[float, Cmd]) -> int {\n output 0\n}";
     let program = pxvm::build(&files(src)).unwrap();
     let types = program.flows[0].step_types.clone();
     let text = "Some(Go(3, \"up \\\"now\\\"\")), Pos{at: Point3{x: 1.0, y: -2.5, z: 1e21}, tags: [\"a\"], seen: map{\"x\": true}}, Err(Stop)";
@@ -597,7 +625,8 @@ fn state_digests_are_stable_and_sensitive() {
 fn indexed_neighbors_match_a_plain_scan() {
     // Enough entities to use the grid; compare with brute force on the same positions,
     // including points exactly on the radius and far-away outliers.
-    let src = "fn Make() -> Space[int, bool] {\n var r = Rng(3)\n var s: Space[int, bool] = Space()\n for i in range(0, 400) {\n  s = s.insert(string(i), Point3{x: float64(r.int(0, 40)), y: float64(r.int(0, 3)), z: float64(r.int(0, 40))}, i)\n }\n s = s.insert(\"far\", Point3{x: 1e300, y: -1e300, z: 1e300}, -1)\n return s\n}\nfn Brute(s: Space[int, bool], id: EntityId, radius: float64) -> [int] {\n let at = match s.get(id) { .Some(e) => e.position, .None => Point3{x: 0.0, y: 0.0, z: 0.0} }\n var out: [int] = []\n for e in s.entities() {\n  if e.id != id && e.position.distance(at) <= radius { out.append(e.payload) }\n }\n return out\n}\nfn Check() -> int {\n let s = Make()\n var checked = 0\n for e in s.entities() {\n  for radius in [0.0, 1.0, 2.5, 7.0, 3.0] {\n   let fast = s.neighbors(e.id, radius)\n   var ids: [int] = []\n   for n in fast { ids.append(n.payload) }\n   assert(ids == Brute(s, e.id, radius), \"mismatch\")\n   checked += 1\n  }\n }\n return checked\n}";
+    let src = "fn Make() -> Space[int, bool] {
+ var s: Space[int, bool] = Space()\n for i in range(0, 400) {\n  s = s.insert(string(i), Point3{x: float(randomInt(0, 40)), y: float(randomInt(0, 3)), z: float(randomInt(0, 40))}, i)\n }\n s = s.insert(\"far\", Point3{x: 1e300, y: -1e300, z: 1e300}, -1)\n return s\n}\nfn Brute(s: Space[int, bool], id: EntityId, radius: float) -> [int] {\n let at = match s.get(id) { .Some(e) => e.position, .None => Point3{x: 0.0, y: 0.0, z: 0.0} }\n var out: [int] = []\n for e in s.entities() {\n  if e.id != id && e.position.distance(at) <= radius { out.append(e.payload) }\n }\n return out\n}\nfn Check() -> int {\n let s = Make()\n var checked = 0\n for e in s.entities() {\n  for radius in [0.0, 1.0, 2.5, 7.0, 3.0] {\n   let fast = s.neighbors(e.id, radius)\n   var ids: [int] = []\n   for n in fast { ids.append(n.payload) }\n   assert(ids == Brute(s, e.id, radius), \"mismatch\")\n   checked += 1\n  }\n }\n return checked\n}";
     assert_eq!(run(src, "int", "Check()"), "2005");
 }
 
@@ -660,7 +689,7 @@ fn Run() -> string {\n    let s = Make()\n    let before = s.entities()\n    var
 
 #[test]
 fn fused_field_and_match_ops_keep_value_semantics() {
-    let decls = "enum Shape { Dot(r: float64), Pair(a: int, b: int), Empty }\nrecord P { x: int, s: Shape }\n\
+    let decls = "enum Shape { Dot(r: float), Pair(a: int, b: int), Empty }\nrecord P { x: int, s: Shape }\n\
 fn Name(s: Shape) -> string = match s { .Dot(r) => \"dot\" + string(r), .Pair(a, b) => \"pair\" + string(a + b), .Empty => \"empty\" }\n\
 fn Run() -> string {\n    var s = Shape.Pair(1, 2)\n    var out = \"\"\n    match s {\n        .Pair(a, b) => { s = Shape.Empty; out = out + string(a) + string(b) + Name(s) },\n        _ => { out = out + \"wrong\" }\n    }\n    var p = P{x: 1, s: .Dot(0.5)}\n    let before = p.x\n    p.x = 7\n    p = p with {s: .Empty}\n    out = out + \" \" + string(before) + string(p.x) + Name(p.s)\n    match (p.s, p.x) { (.Empty, 7) => { out = out + \" tuple\" }, _ => { out = out + \" no\" } }\n    match Shape.Dot(2.0) { .Dot(r) if r > 1.0 => { out = out + \" guard\" }, _ => {} }\n    return out\n}";
     assert_eq!(
@@ -681,12 +710,13 @@ fn threaded_jumps_still_hit_the_budget() {
 
 #[test]
 fn conditions_branch_without_building_bools() {
-    let decls = "record P { x: int, f: float64, v: Vec3 }\nconst Lim = 2.5\n\
-fn Check(a: int, b: int, f: float64) -> string {\n    var out = \"\"\n    if a < b && !(f > Lim) { out = out + \"A\" } else { out = out + \"a\" }\n    if a == b || f <= -Lim { out = out + \"B\" } else { out = out + \"b\" }\n    if !(a > 0 && b > 0) || f == 0.0 { out = out + \"C\" } else { out = out + \"c\" }\n    if \"x\" < \"y\" && a != b { out = out + \"D\" }\n    var n = 0\n    while n < 3 && !(n == a) { n += 1 }\n    return out + string(n)\n}\n\
-fn Run() -> string {\n    var p = P{x: 1, f: 0.5, v: Vec3{x: 1.0, y: 2.0, z: 3.0}}\n    let q = p\n    p.x += 4\n    p.f *= -Lim\n    p.v.y = 9.0\n    p.v.x += 1.0\n    var r = Rng(3)\n    var g = r\n    let a = r.int(0, 10)\n    let b = g.int(0, 10)\n    let c = r.int(0, r.int(1, 10))\n    var out = Check(1, 2, 1.0) + Check(2, 2, -3.0) + Check(-1, 3, 0.0) + Check(5, 1, 9.0)\n    return out + \" \" + string(q.x) + string(p.x) + \" \" + string(p.f) + \" \" + string(p.v.x) + \",\" + string(p.v.y) + \" \" + string(a == b) + string(c) + string(q.v.y)\n}";
+    let decls = "record P { x: int, f: float, v: Vec3 }\nconst Lim = 2.5\n\
+fn Check(a: int, b: int, f: float) -> string {\n    var out = \"\"\n    if a < b && !(f > Lim) { out = out + \"A\" } else { out = out + \"a\" }\n    if a == b || f <= -Lim { out = out + \"B\" } else { out = out + \"b\" }\n    if !(a > 0 && b > 0) || f == 0.0 { out = out + \"C\" } else { out = out + \"c\" }\n    if \"x\" < \"y\" && a != b { out = out + \"D\" }\n    var n = 0\n    while n < 3 && !(n == a) { n += 1 }\n    return out + string(n)\n}\n\
+fn Run() -> string {\n    var p = P{x: 1, f: 0.5, v: Vec3{x: 1.0, y: 2.0, z: 3.0}}\n    let q = p\n    p.x += 4\n    p.f *= -Lim\n    p.v.y = 9.0\n    p.v.x += 1.0\n    let a = randomInt(0, 10)
+    let c = randomInt(0, randomInt(1, 10))\n    var out = Check(1, 2, 1.0) + Check(2, 2, -3.0) + Check(-1, 3, 0.0) + Check(5, 1, 9.0)\n    return out + \" \" + string(q.x) + string(p.x) + \" \" + string(p.f) + \" \" + string(p.v.x) + \",\" + string(p.v.y) + \" \" + string(a < 10) + string(c) + string(q.v.y)\n}";
     assert_eq!(
         run(decls, "string", "Run()"),
-        "\"AbcD1aBc2AbCD3abcD3 15 -1.25 2.0,9.0 true32.0\""
+        "\"AbcD1aBc2AbCD3abcD3 15 -1.25 2.0,9.0 true02.0\""
     );
 }
 

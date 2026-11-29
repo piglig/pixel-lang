@@ -552,27 +552,16 @@ impl<'a> Compiler<'a> {
         self.start(format!("{} step", info.name), info.module, &step_params)?;
         let state_slot = self.local("$state")?.expect("state param");
         let mut state_slots = Vec::new();
-        let mut next_slots = Vec::new();
         for (i, (name, _)) in states.iter().enumerate() {
             let s = self.declare(&name.text)?;
             self.emit(Op::TakeField(s, state_slot, i as u16), name.span);
             state_slots.push(s);
-            next_slots.push(None);
         }
         let out = self.new_local()?;
         self.emit(Op::Unit(out), d.name.span);
         for s in d.body.stmts.iter().skip(n) {
             let m = self.mark();
             match &s.kind {
-                StmtKind::Next { name, value } => {
-                    let i = states
-                        .iter()
-                        .position(|(n, _)| n.text == name.text)
-                        .expect("checked state");
-                    let slot = self.new_local()?;
-                    self.expr_to(value, slot)?;
-                    next_slots[i] = Some(slot);
-                }
                 StmtKind::Output(e) => self.expr_to(e, out)?,
                 _ => self.stmt(s)?,
             }
@@ -580,9 +569,9 @@ impl<'a> Compiler<'a> {
         }
         let pair = self.temps(2)?;
         let a = self.temps(n)?;
+        // The states' values at the end of the step are the next tick's state.
         for (i, (name, _)) in states.iter().enumerate() {
-            let slot = next_slots[i].unwrap_or(state_slots[i]);
-            self.emit(Op::Take(a + i as Reg, slot), name.span);
+            self.emit(Op::Take(a + i as Reg, state_slots[i]), name.span);
         }
         self.emit(Op::Record(state_adt, pair, a, n as u16), d.name.span);
         self.emit(Op::Take(pair + 1, out), d.name.span);
@@ -1173,8 +1162,6 @@ impl<'a> Compiler<'a> {
             (Ty::Vec3, "dot") => (Dot, false),
             (Ty::Vec3, "length") => (Length, false),
             (Ty::Vec3, "normalized") => (Normalized, false),
-            (Ty::Rng, "int") => (RngInt, true),
-            (Ty::Rng, "float") => (RngFloat, true),
             _ => return None,
         })
     }
@@ -1190,7 +1177,6 @@ impl<'a> Compiler<'a> {
                     .contains_key(&name.text)
             {
                 let builtin = match name.text.as_str() {
-                    "Rng" => Some(Builtin::RngNew),
                     "Space" => Some(Builtin::SpaceNew),
                     other => Builtin::from_name(other),
                 };
@@ -1633,7 +1619,7 @@ impl<'a> Compiler<'a> {
                     }
                 }
             },
-            StmtKind::State { .. } | StmtKind::Next { .. } | StmtKind::Output(_) => {
+            StmtKind::State { .. } | StmtKind::Output(_) => {
                 return Err("internal: flow statement outside a flow body".into());
             }
         }
@@ -1906,7 +1892,7 @@ fn walk_block(b: &Block, f: &mut dyn FnMut(&Expr)) {
             | StmtKind::Return(Some(value))
             | StmtKind::Expr(value)
             | StmtKind::Output(value) => f(value),
-            StmtKind::State { init: value, .. } | StmtKind::Next { value, .. } => f(value),
+            StmtKind::State { init: value, .. } => f(value),
             StmtKind::Assign { target, value, .. } => {
                 f(target);
                 f(value);
@@ -1972,7 +1958,7 @@ fn may_change(e: &Expr, name: &str) -> bool {
                 while let ExprKind::Field(b, _) | ExprKind::Index(b, _) = &root.kind {
                     root = b;
                 }
-                let mutating = matches!(m.text.as_str(), "append" | "remove" | "int" | "float");
+                let mutating = matches!(m.text.as_str(), "append" | "remove");
                 if mutating && matches!(&root.kind, ExprKind::Name(n) if n.text == name) {
                     changes = true;
                 }

@@ -78,7 +78,6 @@ pub enum Value {
     LinkId(Rc<str>),
     Point(P3),
     Vec(P3),
-    Rng(u64),
 }
 
 impl Value {
@@ -115,7 +114,7 @@ impl Value {
             Value::Unit => "unit",
             Value::Bool(_) => "bool",
             Value::Int(_) => "int",
-            Value::Float(_) => "float64",
+            Value::Float(_) => "float",
             Value::Str(_) => "string",
             Value::Array(_) => "array",
             Value::Map(_) => "map",
@@ -130,7 +129,6 @@ impl Value {
             Value::LinkId(_) => "LinkId",
             Value::Point(_) => "Point3",
             Value::Vec(_) => "Vec3",
-            Value::Rng(_) => "Rng",
         }
     }
 }
@@ -172,7 +170,6 @@ impl PartialEq for Value {
                     && a.payload == b.payload
             }
             (Point(a), Point(b)) | (Vec(a), Vec(b)) => a == b,
-            (Rng(a), Rng(b)) => a == b,
             _ => false,
         }
     }
@@ -216,7 +213,6 @@ impl Hash for Value {
                 l.payload.hash(h);
             }
             Value::Point(p) | Value::Vec(p) => hash_p3(p, h),
-            Value::Rng(s) => s.hash(h),
             Value::Func(_) | Value::Space(_) => {}
         }
     }
@@ -359,7 +355,6 @@ fn write_value(out: &mut String, v: &Value, names: &dyn Names) {
         }
         Value::Point(p) => write_p3(out, "Point3", p),
         Value::Vec(p) => write_p3(out, "Vec3", p),
-        Value::Rng(_) => out.push_str("<Rng>"),
     }
 }
 
@@ -404,7 +399,6 @@ fn encode(v: &Value, h: &mut sha2::Sha256) {
         Value::LinkId(_) => 15,
         Value::Point(_) => 16,
         Value::Vec(_) => 17,
-        Value::Rng(_) => 18,
     };
     h.update([tag]);
     match v {
@@ -467,6 +461,5 @@ fn encode(v: &Value, h: &mut sha2::Sha256) {
             encode(&l.payload, h);
         }
         Value::Point(p) | Value::Vec(p) => p3(h, p),
-        Value::Rng(x) => n(h, *x),
     }
 }

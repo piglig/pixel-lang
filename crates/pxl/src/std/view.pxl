@@ -6,24 +6,24 @@ export record Color { r: int, g: int, b: int }
 export enum Corner { TopLeft, TopRight, BottomLeft, BottomRight }
 
 export enum Camera {
-    Top(center: Point3, height: float64),
-    Orbit(target: Point3, distance: float64, yaw: float64, pitch: float64)
+    Top(center: Point3, height: float),
+    Orbit(target: Point3, distance: float, yaw: float, pitch: float)
 }
 
 export enum Shape {
-    Dot(radius: float64),
+    Dot(radius: float),
     Box(size: Vec3),
-    Capsule(radius: float64, length: float64),
-    Line(to: Point3, width: float64),
-    Sprite(name: string, scale: float64),
-    Glyph(text: string, size: float64)
+    Capsule(radius: float, length: float),
+    Line(to: Point3, width: float),
+    Sprite(name: string, scale: float),
+    Glyph(text: string, size: float)
 }
 
 export record Style {
     fill: Color,
     stroke: Option[Color] = .None,
-    glow: float64 = 0.0,
-    opacity: float64 = 1.0
+    glow: float = 0.0,
+    opacity: float = 1.0
 }
 
 export record Mark {
@@ -57,7 +57,7 @@ export fn Rgb(r: int, g: int, b: int) -> Color {
 }
 
 // Hue in degrees; saturation and lightness from 0 to 1.
-export fn Hsl(h: float64, s: float64, l: float64) -> Color {
+export fn Hsl(h: float, s: float, l: float) -> Color {
     let hue = h - floor(h / 360.0) * 360.0
     let c = (1.0 - abs(2.0 * clamp(l, 0.0, 1.0) - 1.0)) * clamp(s, 0.0, 1.0)
     let x = c * (1.0 - abs(hue / 60.0 - 2.0 * floor(hue / 120.0) - 1.0))
@@ -73,7 +73,7 @@ export fn Hsl(h: float64, s: float64, l: float64) -> Color {
     return Color{r: Channel(rgb[0] + m), g: Channel(rgb[1] + m), b: Channel(rgb[2] + m)}
 }
 
-fn Channel(v: float64) -> int = clamp(int(round(v * 255.0)), 0, 255)
+fn Channel(v: float) -> int = clamp(int(round(v * 255.0)), 0, 255)
 
 export fn Glow(color: Color) -> Style = Style{fill: color, glow: 0.6}
 

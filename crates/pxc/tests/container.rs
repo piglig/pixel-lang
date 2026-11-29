@@ -33,9 +33,7 @@ fn cartridge() -> Cartridge {
     sources
         .insert(
             "model/fish.pxl",
-            "record Fish { speed: float64 } // 小鱼\n"
-                .as_bytes()
-                .to_vec(),
+            "record Fish { speed: float } // 小鱼\n".as_bytes().to_vec(),
         )
         .unwrap();
     let mut c = Cartridge::new(manifest(), sources);

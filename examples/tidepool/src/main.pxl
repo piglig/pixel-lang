@@ -4,15 +4,14 @@ import "std/collections.pxl" as c
 // Fish swim inside a square from -Edge to Edge.
 const Edge = 20.0
 
-record Fish { velocity: Vec3, size: float64 }
+record Fish { velocity: Vec3, size: float }
 
 fn School(count: int) -> Space[Fish, bool] {
-    var rng = Rng(seed())
     var pond: Space[Fish, bool] = Space()
     for i in range(0, count) {
-        let at = Point3{x: rng.float() * (Edge * 2.0) - Edge, y: 0.0, z: rng.float() * (Edge * 2.0) - Edge}
-        let velocity = Vec3{x: rng.float() - 0.5, y: 0.0, z: rng.float() - 0.5}
-        pond = pond.insert("fish-" + string(i), at, Fish{velocity, size: 0.4 + rng.float() * 0.6})
+        let at = Point3{x: random() * (Edge * 2.0) - Edge, y: 0.0, z: random() * (Edge * 2.0) - Edge}
+        let velocity = Vec3{x: random() - 0.5, y: 0.0, z: random() - 0.5}
+        pond = pond.insert("fish-" + string(i), at, Fish{velocity, size: 0.4 + random() * 0.6})
     }
     return pond
 }
@@ -20,21 +19,16 @@ fn School(count: int) -> Space[Fish, bool] {
 // Fish drift, turn a little at random and bounce off the walls of a 40 m pond.
 export flow Pond() -> int {
     state pond = School(24)
-    state rng = Rng(seed() + 1)
-    var r = rng
-    var moved = pond
     for fish in pond.entities() {
-        let turn = Vec3{x: (r.float() - 0.5) * 0.1, y: 0.0, z: (r.float() - 0.5) * 0.1}
+        let turn = Vec3{x: (random() - 0.5) * 0.1, y: 0.0, z: (random() - 0.5) * 0.1}
         var velocity = fish.payload.velocity + turn
         let ahead = fish.position + velocity * 0.2
         if ahead.x < -Edge || ahead.x > Edge { velocity = velocity with {x: -velocity.x} }
         if ahead.z < -Edge || ahead.z > Edge { velocity = velocity with {z: -velocity.z} }
         let at = Point3{x: clamp(ahead.x, -Edge, Edge), y: 0.0, z: clamp(ahead.z, -Edge, Edge)}
-        moved = moved.move(fish.id, at).setPayload(fish.id, fish.payload with {velocity})
+        pond = pond.move(fish.id, at).setPayload(fish.id, fish.payload with {velocity})
     }
-    next pond = moved
-    next rng = r
-    output moved.size()
+    output pond.size()
 }
 
 export view PondView(s: Pond.State) -> v.Scene = v.Scene{

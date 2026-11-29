@@ -215,11 +215,6 @@ pub enum StmtKind {
         ty: Option<TypeExpr>,
         init: Expr,
     },
-    /// Flow only: `next name = value`.
-    Next {
-        name: Name,
-        value: Expr,
-    },
     /// Flow only: `output value`.
     Output(Expr),
 }

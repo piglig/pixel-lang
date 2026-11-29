@@ -295,7 +295,7 @@ fn example_covers_are_bit_exact() {
     println!("tidepool {}\nelevator {}", hex(&pond), hex(&elevator));
     assert_eq!(
         hex(&pond),
-        "242755d2db1829d480cfc47ef3286f67831d8401de98d6f5a3561ef15f757fce"
+        "a1ddcabb5918dbd347b85d2cc271648cf36bee16135d8ff6f069ef5223b28e2c"
     );
     assert_eq!(
         hex(&elevator),

@@ -25,7 +25,6 @@ struct Frame {
 
 struct FlowCtx {
     states: Vec<(String, Ty)>,
-    nexts: Vec<String>,
 }
 
 /// What a resolved path names.
@@ -127,10 +126,7 @@ pub(super) fn check_flow(ck: &mut Checker, f: FlowId) {
         unreachable!()
     };
     let mut b = Body::new(ck, info.module, vec![], None);
-    b.flow = Some(FlowCtx {
-        states: vec![],
-        nexts: vec![],
-    });
+    b.flow = Some(FlowCtx { states: vec![] });
     let stmts = &d.body.stmts;
     let state_count = stmts
         .iter()
@@ -153,7 +149,8 @@ pub(super) fn check_flow(ck: &mut Checker, f: FlowId) {
                 b.resolve(&t)
             }
         };
-        b.declare(name, t.clone(), false, "state");
+        // States are variables of the step: their values at the end carry over to the next tick.
+        b.declare(name, t.clone(), true, "state");
         b.flow.as_mut().unwrap().states.push((name.text.clone(), t));
     }
     b.push_scope();
@@ -188,34 +185,6 @@ pub(super) fn check_flow(ck: &mut Checker, f: FlowId) {
                     "state declarations come first in a flow body",
                 );
             }
-            StmtKind::Next { name, value } => {
-                let Some((_, ty)) = b
-                    .flow
-                    .as_ref()
-                    .unwrap()
-                    .states
-                    .iter()
-                    .find(|(n, _)| *n == name.text)
-                    .cloned()
-                else {
-                    b.ck.error(
-                        "flow.next",
-                        name.span,
-                        format!("{} is not a state of this flow", name.text),
-                    );
-                    b.expr(value, None);
-                    continue;
-                };
-                if b.flow.as_ref().unwrap().nexts.contains(&name.text) {
-                    b.ck.error(
-                        "flow.next",
-                        name.span,
-                        format!("next {} is set twice", name.text),
-                    );
-                }
-                b.flow.as_mut().unwrap().nexts.push(name.text.clone());
-                b.expect(value, &ty);
-            }
             StmtKind::Output(e) => {
                 if i + 1 != stmts.len() {
                     b.ck.error(
@@ -228,7 +197,7 @@ pub(super) fn check_flow(ck: &mut Checker, f: FlowId) {
                     b.ck.error(
                         "flow.output",
                         s.span,
-                        "this flow declares no output type; add `-> T` after step(...)",
+                        "this flow declares no output type; add `-> T` after the parameters",
                     );
                 }
                 b.expect(e, &info.output);
@@ -1184,13 +1153,6 @@ impl<'c> Body<'c> {
                 if BUILTIN_FNS.contains(&n.text.as_str()) {
                     return self.builtin_call(&n.text, args, e.span);
                 }
-                if n.text == "Rng" {
-                    self.arity(args, 1, "Rng", e.span);
-                    if let Some(a) = args.first() {
-                        self.expect(a, &Ty::Int);
-                    }
-                    return Ty::Rng;
-                }
                 if n.text == "Space" {
                     return self.space_ctor(args, hint, e.span);
                 }
@@ -1371,9 +1333,10 @@ impl<'c> Body<'c> {
             "trim" => fixed(self, &[Str], Str),
             "parseInt" => fixed(self, &[Str], Ty::option(Int)),
             "parseFloat" => fixed(self, &[Str], Ty::option(Float)),
-            "seed" => fixed(self, &[], Int),
+            "random" => fixed(self, &[], Float),
+            "randomInt" => fixed(self, &[Int, Int], Int),
             "int" => fixed(self, &[Float], Int),
-            "float64" => fixed(self, &[Int], Float),
+            "float" => fixed(self, &[Int], Float),
             _ => {
                 let ok = match name {
                     "min" | "max" => self.arity(args, 2, name, span),
@@ -1408,7 +1371,7 @@ impl<'c> Body<'c> {
                             self.ck.error(
                                 "type.builtin",
                                 args[0].span,
-                                format!("string() converts int, float64 or bool, not {shown}"),
+                                format!("string() converts int, float or bool, not {shown}"),
                             );
                             Str
                         }
@@ -1786,7 +1749,7 @@ impl<'c> Body<'c> {
                     false
                 }
             },
-            StmtKind::State { .. } | StmtKind::Next { .. } | StmtKind::Output(_) => {
+            StmtKind::State { .. } | StmtKind::Output(_) => {
                 self.ck.error(
                     "flow.placement",
                     s.span,

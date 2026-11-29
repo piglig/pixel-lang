@@ -23,10 +23,7 @@ fn int(v: &Value) -> R<i64> {
 fn float(v: &Value) -> R<f64> {
     match v {
         Value::Float(f) => Ok(*f),
-        other => Err(format!(
-            "internal: expected float64, found {}",
-            other.kind()
-        )),
+        other => Err(format!("internal: expected float, found {}", other.kind())),
     }
 }
 
@@ -63,6 +60,9 @@ pub fn rng_next(state: &mut u64) -> u64 {
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
 }
+
+const NO_RANDOM: &str =
+    "random() is only available while a flow runs; a view draws what the state holds";
 
 pub fn call(program: &Program, b: Builtin, args: &[Value], env: &mut Env) -> R<Value> {
     use Builtin::*;
@@ -168,11 +168,28 @@ pub fn call(program: &Program, b: Builtin, args: &[Value], env: &mut Env) -> R<V
             Ok(f) if f.is_finite() => Value::some(Value::Float(f)),
             _ => Value::none(),
         },
-        Seed => Value::Int(env.seed),
-        RngNew => {
-            let mut state = int(&args[0])? as u64;
-            rng_next(&mut state);
-            Value::Rng(state)
+        Random => {
+            let s = env.random.as_deref_mut().ok_or(NO_RANDOM)?;
+            Value::Float((rng_next(s) >> 11) as f64 * (1.0 / (1u64 << 53) as f64))
+        }
+        RandomInt => {
+            let (lo, hi) = (int(&args[0])?, int(&args[1])?);
+            if hi <= lo {
+                return Err(format!(
+                    "randomInt({lo}, {hi}): the upper bound must be above the lower bound"
+                ));
+            }
+            let s = env.random.as_deref_mut().ok_or(NO_RANDOM)?;
+            let span = (hi as i128 - lo as i128) as u128;
+            // Rejection sampling keeps every value equally likely.
+            let limit = (1u128 << 64) / span * span;
+            let x = loop {
+                let x = rng_next(s) as u128;
+                if x < limit {
+                    break x;
+                }
+            };
+            Value::Int((lo as i128 + (x % span) as i128) as i64)
         }
         SpaceNew => Value::Space(Rc::new(Space::default())),
     })
@@ -286,31 +303,6 @@ pub fn method_mut(m: Method, recv: Value, args: &[Value]) -> R<(Value, Value)> {
         (MapRemove, Value::Map(mut map)) => {
             Rc::make_mut(&mut map).shift_remove(&args[0]);
             (Value::Map(map), Value::Unit)
-        }
-        (RngFloat, Value::Rng(mut s)) => {
-            let x = (rng_next(&mut s) >> 11) as f64 * (1.0 / (1u64 << 53) as f64);
-            (Value::Rng(s), Value::Float(x))
-        }
-        (RngInt, Value::Rng(mut s)) => {
-            let (lo, hi) = (int(&args[0])?, int(&args[1])?);
-            if hi <= lo {
-                return Err(format!(
-                    "rng.int({lo}, {hi}): the upper bound must be above the lower bound"
-                ));
-            }
-            let span = (hi as i128 - lo as i128) as u128;
-            // Rejection sampling keeps every value equally likely.
-            let limit = (1u128 << 64) / span * span;
-            let x = loop {
-                let x = rng_next(&mut s) as u128;
-                if x < limit {
-                    break x;
-                }
-            };
-            (
-                Value::Rng(s),
-                Value::Int((lo as i128 + (x % span) as i128) as i64),
-            )
         }
         (m, r) => return Err(format!("internal: {m:?} on {}", r.kind())),
     })

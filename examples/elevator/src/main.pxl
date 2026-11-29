@@ -9,12 +9,10 @@ export flow Elevator(command: Option[model.Command]) -> Result[model.View, model
     state scene = controller.Arrange(Space(), model.Status{})
     let event = match command { .Some(c) => c, .None => model.Command.Tick }
     let decision = controller.Control(status, event)
-    let updated = match decision { .Ok(value) => value, .Err(_) => status }
-    let arranged = controller.Arrange(scene, updated)
-    next status = updated
-    next scene = arranged
+    status = match decision { .Ok(value) => value, .Err(_) => status }
+    scene = controller.Arrange(scene, status)
     output match decision {
-        .Ok(value) => .Ok(controller.Inspect(value, arranged)),
+        .Ok(value) => .Ok(controller.Inspect(value, scene)),
         .Err(reason) => .Err(reason)
     }
 }

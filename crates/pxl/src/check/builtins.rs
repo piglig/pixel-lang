@@ -2,16 +2,16 @@
 
 use crate::types::Ty;
 
-pub const BUILTIN_TYPES: [&str; 14] = [
-    "int", "float64", "bool", "string", "Option", "Result", "Space", "Entity", "Link", "EntityId",
-    "LinkId", "Point3", "Vec3", "Rng",
+pub const BUILTIN_TYPES: [&str; 13] = [
+    "int", "float", "bool", "string", "Option", "Result", "Space", "Entity", "Link", "EntityId",
+    "LinkId", "Point3", "Vec3",
 ];
 
-pub const BUILTIN_FNS: [&str; 26] = [
+pub const BUILTIN_FNS: [&str; 27] = [
     "len",
     "string",
     "int",
-    "float64",
+    "float",
     "abs",
     "min",
     "max",
@@ -33,7 +33,8 @@ pub const BUILTIN_FNS: [&str; 26] = [
     "trim",
     "parseInt",
     "parseFloat",
-    "seed",
+    "random",
+    "randomInt",
 ];
 
 pub struct Method {
@@ -111,11 +112,6 @@ pub fn method(recv: &Ty, name: &str) -> Option<Method> {
             "dot" => m(vec![Vec3], Float),
             "length" => m(vec![], Float),
             "normalized" => m(vec![], Vec3),
-            _ => None,
-        },
-        Rng => match name {
-            "int" => mutating(vec![Int, Int], Int),
-            "float" => mutating(vec![], Float),
             _ => None,
         },
         _ => None,

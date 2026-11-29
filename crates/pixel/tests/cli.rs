@@ -251,7 +251,7 @@ fn watch_rebuilds_on_save() {
         std::thread::sleep(std::time::Duration::from_millis(400));
         let main = project.join("src/main.pxl");
         let src = std::fs::read_to_string(&main).unwrap();
-        std::fs::write(&main, src.replace("output moved.size()", "output moved")).unwrap();
+        std::fs::write(&main, src.replace("output pond.size()", "output pond")).unwrap();
         let mut seen = String::new();
         let mut buf = [0u8; 256];
         while !seen.contains("data: 2") {

@@ -154,7 +154,7 @@ impl<'p> Reader<'p> {
         match v {
             Value::Float(f) => Ok(*f),
             Value::Int(i) => Ok(*i as f64),
-            other => Err(format!("expected float64, found {}", other.kind())),
+            other => Err(format!("expected float, found {}", other.kind())),
         }
     }
 

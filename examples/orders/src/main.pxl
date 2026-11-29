@@ -5,6 +5,6 @@ import "transitions.pxl" as transitions
 export flow Order(event: Option[model.Event]) -> model.Decision {
     state order = model.Order{id: "A-1001", totalCents: 1299, expiresAt: 60}
     let decision = transitions.Transition(order, event, tick)
-    next order = decision.order
+    order = decision.order
     output decision
 }

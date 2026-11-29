@@ -103,6 +103,7 @@ impl Trace {
         let mut h = sha2::Sha256::new();
         h.update(self.0);
         h.update(pxvm::value::digest(world.state()));
+        h.update(world.random_state().to_le_bytes());
         h.update(pxvm::value::digest(
             world.last_output().unwrap_or(&Value::Unit),
         ));

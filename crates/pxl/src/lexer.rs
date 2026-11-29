@@ -38,14 +38,13 @@ pub enum Kw {
     Match,
     With,
     State,
-    Next,
     Output,
     True,
     False,
     Map,
 }
 
-const KEYWORDS: [(&str, Kw); 26] = [
+const KEYWORDS: [(&str, Kw); 25] = [
     ("fn", Kw::Fn),
     ("const", Kw::Const),
     ("record", Kw::Record),
@@ -68,7 +67,6 @@ const KEYWORDS: [(&str, Kw); 26] = [
     ("match", Kw::Match),
     ("with", Kw::With),
     ("state", Kw::State),
-    ("next", Kw::Next),
     ("output", Kw::Output),
     ("true", Kw::True),
     ("false", Kw::False),
@@ -164,7 +162,7 @@ pub fn lex(file: FileId, src: &str) -> Result<Vec<Token>, Diagnostic> {
             if float {
                 match text.parse::<f64>() {
                     Ok(v) if v.is_finite() => Tok::Float(v),
-                    _ => return Err(err(start, i, format!("{text} is not a finite float64"))),
+                    _ => return Err(err(start, i, format!("{text} is not a finite float"))),
                 }
             } else {
                 match text.parse::<i64>() {

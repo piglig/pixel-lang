@@ -12,14 +12,14 @@
 
 | 类型 | 写法 |
 | --- | --- |
-| `int`、`float64`、`bool`、`string` | `3`、`2.5`、`true`、`"text"` |
+| `int`、`float`、`bool`、`string` | `3`、`2.5`、`true`、`"text"` |
 | 枚举 | `Request(3)`、`Tick`；也可以写成 `.Request(3)` 或 `Command.Request(3)` |
 | `Option`、`Result` | `Some(Open)`、`None`、`Ok(1)`、`Err("why")` |
 | 记录 | `Status{floor: 2, target: 2, doorsOpen: true}`，类型名可以省略；必须写出全部字段 |
 | 数组、map | `[1, 2]`、`map{"a": 1}`（`map` 可以省略） |
 | 空间类型 | `Point3{x: 0.0, y: 1.0, z: 0.0}`、`EntityId("cabin")` |
 
-有多个参数时，各参数的值用逗号分隔。事件不能携带函数、`Space` 或 `Rng`。
+有多个参数时，各参数的值用逗号分隔。事件不能携带函数或 `Space`。
 
 ## 回放格式
 

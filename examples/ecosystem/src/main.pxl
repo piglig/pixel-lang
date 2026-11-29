@@ -5,8 +5,8 @@ import "std/collections.pxl" as c
 // nearest algae and flee hunters; hunters chase grazers. Every animal carries genes for
 // speed and sight, which drift a little in each child.
 
-record Genes { speed: float64, sense: float64 }
-record Animal { energy: float64, velocity: Vec3, genes: Genes, generation: int = 1, age: int = 0 }
+record Genes { speed: float, sense: float }
+record Animal { energy: float, velocity: Vec3, genes: Genes, generation: int = 1, age: int = 0 }
 enum Life { Algae, Grazer(a: Animal), Hunter(a: Animal) }
 
 record Census { algae: int, grazers: int, hunters: int, generation: int }
@@ -37,52 +37,47 @@ fn Nearest(list: [Entity[Life]], from: Point3, want: fn(Life) -> bool) -> Option
     return best
 }
 
-fn Scaled(v: Vec3, speed: float64) -> Vec3 {
+fn Scaled(v: Vec3, speed: float) -> Vec3 {
     let len = v.length()
     if len < 0.000001 { return Vec3{x: speed, y: 0.0, z: 0.0} }
     return v * (speed / len)
 }
 
-fn Place(r: Rng) -> Point3 {
-    var g = r
-    return Point3{x: g.float() * 76.0 - 38.0, y: 0.0, z: g.float() * 76.0 - 38.0}
+fn Place() -> Point3 {
+    return Point3{x: random() * 76.0 - 38.0, y: 0.0, z: random() * 76.0 - 38.0}
 }
 
-fn Spawn(count: int, salt: int, hunter: bool) -> [Life] {
-    var r = Rng(seed() + salt)
+fn Spawn(count: int, hunter: bool) -> [Life] {
     var out: [Life] = []
     for _i in range(0, count) {
         let genes = match hunter {
-            true => Genes{speed: 0.5 + r.float() * 0.1, sense: 12.0},
-            false => Genes{speed: 0.34 + r.float() * 0.08, sense: 8.0}
+            true => Genes{speed: 0.5 + random() * 0.1, sense: 12.0},
+            false => Genes{speed: 0.34 + random() * 0.08, sense: 8.0}
         }
-        let a = Animal{energy: 1.5, velocity: Scaled(Vec3{x: r.float() - 0.5, y: 0.0, z: r.float() - 0.5}, genes.speed), genes}
+        let a = Animal{energy: 1.5, velocity: Scaled(Vec3{x: random() - 0.5, y: 0.0, z: random() - 0.5}, genes.speed), genes}
         out.append(match hunter { true => Life.Hunter(a), false => Life.Grazer(a) })
     }
     return out
 }
 
 fn StartPool() -> Space[Life, bool] {
-    var r = Rng(seed())
     var pool: Space[Life, bool] = Space()
     for i in range(0, 120) {
-        pool = pool.insert("algae-" + string(i), Place(r), .Algae)
-        let _skip = r.float()
+        pool = pool.insert("algae-" + string(i), Place(), .Algae)
     }
-    for i, g in Spawn(40, 1, false) {
-        pool = pool.insert("grazer-" + string(i), Point3{x: r.float() * 60.0 - 30.0, y: 0.0, z: r.float() * 60.0 - 30.0}, g)
+    for i, g in Spawn(40, false) {
+        pool = pool.insert("grazer-" + string(i), Point3{x: random() * 60.0 - 30.0, y: 0.0, z: random() * 60.0 - 30.0}, g)
     }
-    for i, h in Spawn(4, 2, true) {
-        pool = pool.insert("hunter-" + string(i), Point3{x: r.float() * 60.0 - 30.0, y: 0.0, z: r.float() * 60.0 - 30.0}, h)
+    for i, h in Spawn(4, true) {
+        pool = pool.insert("hunter-" + string(i), Point3{x: random() * 60.0 - 30.0, y: 0.0, z: random() * 60.0 - 30.0}, h)
     }
     return pool
 }
 
-fn Mutate(g: Genes, r: Rng) -> Genes {
-    var x = r
+fn Mutate(g: Genes) -> Genes {
     return Genes{
-        speed: clamp(g.speed * (0.92 + x.float() * 0.16), 0.15, 1.2),
-        sense: clamp(g.sense * (0.92 + x.float() * 0.16), 3.0, 24.0)
+        speed: clamp(g.speed * (0.92 + random() * 0.16), 0.15, 1.2),
+        sense: clamp(g.sense * (0.92 + random() * 0.16), 3.0, 24.0)
     }
 }
 
@@ -97,21 +92,19 @@ fn Bounce(v: Vec3, p: Point3) -> Vec3 {
 
 export flow Pool() -> Report {
     state pool = StartPool()
-    state rng = Rng(seed() + 7)
     state born = 0
-    var r = rng
+    // Animals sense the pool as it was at the start of the tick and write into `after`.
     var after = pool
     var moments: [Moment] = []
-    var count = born
 
     // Algae spread from algae while there is room.
     let algae = c.Filter(pool.entities(), fn(e) = IsAlgae(e.payload))
     for _i in range(0, 4) {
-        if len(algae) > 0 && len(algae) < AlgaeCap && r.float() < 1.0 - float64(len(algae)) / float64(AlgaeCap) {
-            let from = algae[r.int(0, len(algae))].position
-            let at = Inside(from + Vec3{x: r.float() * 8.0 - 4.0, y: 0.0, z: r.float() * 8.0 - 4.0})
-            after = after.insert("algae+" + string(count), at, .Algae)
-            count += 1
+        if len(algae) > 0 && len(algae) < AlgaeCap && random() < 1.0 - float(len(algae)) / float(AlgaeCap) {
+            let from = algae[randomInt(0, len(algae))].position
+            let at = Inside(from + Vec3{x: random() * 8.0 - 4.0, y: 0.0, z: random() * 8.0 - 4.0})
+            after = after.insert("algae+" + string(born), at, .Algae)
+            born += 1
         }
     }
 
@@ -129,7 +122,7 @@ export flow Pool() -> Report {
             .Algae => Animal{energy: 0.0, velocity: Vec3{x: 0.0, y: 0.0, z: 0.0}, genes: Genes{speed: 0.0, sense: 0.0}}
         }
         let around = pool.neighbors(e.id, a.genes.sense)
-        var desired = a.velocity + Vec3{x: (r.float() - 0.5) * 0.15, y: 0.0, z: (r.float() - 0.5) * 0.15}
+        var desired = a.velocity + Vec3{x: (random() - 0.5) * 0.15, y: 0.0, z: (random() - 0.5) * 0.15}
         var food: Option[Entity[Life]] = .None
         if hunter {
             food = Nearest(around, e.position, IsGrazer)
@@ -169,16 +162,15 @@ export flow Pool() -> Report {
         let maxAge = match hunter { true => 1800, false => 1100 }
         let threshold = match hunter { true => 4.2, false => 2.2 }
         if energy <= 0.0 || me.age > maxAge {
-            after = after.remove(e.id).insert("algae+" + string(count), at, .Algae)
-            count += 1
+            after = after.remove(e.id).insert("algae+" + string(born), at, .Algae)
+            born += 1
         } else if energy > threshold {
             let half = me with {energy: energy / 2.0}
-            let child = Animal{energy: energy / 2.0, velocity: velocity * -1.0, genes: Mutate(a.genes, r), generation: a.generation + 1}
-            let _drift = r.float()
+            let child = Animal{energy: energy / 2.0, velocity: velocity * -1.0, genes: Mutate(a.genes), generation: a.generation + 1}
             let kind = match hunter { true => "hunter+", false => "grazer+" }
             after = after.move(e.id, at).setPayload(e.id, match hunter { true => Life.Hunter(half), false => Life.Grazer(half) })
-            after = after.insert(kind + string(count), at, match hunter { true => Life.Hunter(child), false => Life.Grazer(child) })
-            count += 1
+            after = after.insert(kind + string(born), at, match hunter { true => Life.Hunter(child), false => Life.Grazer(child) })
+            born += 1
             moments.append(.Born(at, hunter))
         } else {
             after = after.move(e.id, at).setPayload(e.id, match hunter { true => Life.Hunter(me), false => Life.Grazer(me) })
@@ -188,21 +180,19 @@ export flow Pool() -> Report {
     // Newcomers drift in when a species has died out, so the pool keeps going.
     let census = Count(after)
     if census.hunters == 0 && census.grazers > 30 && tick % 200 == 0 {
-        for h in Spawn(2, tick, true) {
-            after = after.insert("hunter+" + string(count), Point3{x: -Edge, y: 0.0, z: 0.0}, h)
-            count += 1
+        for h in Spawn(2, true) {
+            after = after.insert("hunter+" + string(born), Point3{x: -Edge, y: 0.0, z: 0.0}, h)
+            born += 1
         }
     }
     if census.grazers < 4 && tick % 100 == 0 {
-        for g in Spawn(8, tick + 1, false) {
-            after = after.insert("grazer+" + string(count), Point3{x: Edge, y: 0.0, z: r.float() * 60.0 - 30.0}, g)
-            count += 1
+        for g in Spawn(8, false) {
+            after = after.insert("grazer+" + string(born), Point3{x: Edge, y: 0.0, z: random() * 60.0 - 30.0}, g)
+            born += 1
         }
     }
 
-    next pool = after
-    next rng = r
-    next born = count
+    pool = after
     output Report{census: Count(after), moments}
 }
 

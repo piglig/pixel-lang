@@ -651,16 +651,6 @@ impl<'a> Parser<'a> {
                     init: self.expr()?,
                 }
             }
-            Tok::Kw(Kw::Next) => {
-                self.bump();
-                let name = self.ident()?;
-                self.expect_op("=")?;
-                self.skip_nl();
-                StmtKind::Next {
-                    name,
-                    value: self.expr()?,
-                }
-            }
             Tok::Kw(Kw::Output) => {
                 self.bump();
                 StmtKind::Output(self.expr()?)
