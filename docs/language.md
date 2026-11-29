@@ -33,7 +33,7 @@ export view PondView(s: Pond.State, last: Pond.Output) -> v.Scene { ... }
 | `fn(A, B) -> R` | 函数值与闭包；闭包按值捕获，捕获的变量只读 |
 | `Space[T, L]` | 空间快照：实体载荷 `T`，连接载荷 `L` |
 | `Entity[T]`、`Link[L]`、`EntityId`、`LinkId` | 快照中的对象与它们的身份 |
-| `Point3`、`Vec3` | 位置与位移，字段 `x`、`y`、`z` |
+| `Point3`、`Vec3` | 位置与位移，字段 `x`、`y`、`z`，省略的坐标为 `0.0`：`Point3{}` 是原点，`Vec3{y: 1.0}` 指向上方 |
 
 没有隐式转换，`int` 与 `float` 不能混合运算，用 `float(n)` 和 `int(x)` 转换。
 
@@ -78,6 +78,7 @@ break / continue / return value
 - 记录：`Fish{velocity, size: 2.0}`（同名局部变量可简写），`fish with {size: 3.0}` 生成修改后的副本。
 - 枚举：`Event.Feed(3)`、`model.Event.Storm`，或在类型已知时写 `.Feed(3)`。
 - `?`：在返回 `Option`/`Result` 的函数中提前返回 `None`/`Err`。
+- `if c { a } else { b }`：作为值使用的 if，`else` 必须有，每个分支是一个表达式，可以接 `else if`。
 - `match`：必须穷尽，可带守卫和元组主体。
 
 ```pixellang
@@ -95,10 +96,10 @@ let label = match (status, event) {
 
 ```pixellang
 var world: Space[Fish, Road] = Space()
-world = world.insert("fish-1", Point3{x: 0.0, y: 0.0, z: 0.0}, Fish{velocity: Vec3{x: 1.0, y: 0.0, z: 0.0}})
+world = world.insert("fish-1", Point3{}, Fish{velocity: Vec3{x: 1.0}})
 let id = world.entityId("fish-1")
 for e in world.neighbors(id, 5.0) { ... }     // 半径内的其他实体，按插入顺序
-let moved = world.move(id, Point3{x: 1.0, y: 0.0, z: 0.0})
+let moved = world.move(id, Point3{x: 1.0})
 ```
 
 | 方法 | 结果 |
@@ -140,7 +141,7 @@ export flow Pond(event: Option[Event]) -> int {
 
 ```pixellang
 export view PondView(s: Pond.State, last: Pond.Output) -> v.Scene = v.Scene{
-    camera: .Top(Point3{x: 0.0, y: 0.0, z: 0.0}, 44.0),
+    camera: .Top(Point3{}, 44.0),
     background: v.Rgb(4, 20, 26),
     marks: c.Map(s.fish.entities(), fn(e) = v.Mark{key: e.id.key, at: e.position, shape: .Dot(0.5), style: v.Glow(v.Hsl(30.0, 1.0, 0.6))})
 }
@@ -159,7 +160,7 @@ view 的第一个参数是某个 flow 的 `State`，可选的第二个参数是�
 | `range(a, b)` | `[a, a+1, ..., b-1]` |
 | `split(s, sep)`、`trim(s)`、`parseInt(s)`、`parseFloat(s)` | 文本处理；解析失败返回 `None` |
 | `inputText(path)` | 读取卡带 `INPT` 中的文件，返回 `Option[string]` |
-| `random()`、`randomInt(lo, hi)` | 确定性随机数：`[0, 1)` 的浮点数、`[lo, hi)` 的整数。只能在 flow 运行时调用（包括它调用的函数），view 中调用属于执行故障 |
+| `random(lo, hi)`、`randomInt(lo, hi)` | 确定性随机数：`[lo, hi)` 的浮点数和整数，`hi` 必须大于 `lo`。只能在 flow 运行时调用（包括它调用的函数），view 中调用属于执行故障 |
 | `assert(cond, message)` | 条件不成立属于执行故障 |
 | `log(value)` | 确定性日志，写入回放记录 |
 
@@ -174,7 +175,7 @@ view 的第一个参数是某个 flow 的 `State`，可选的第二个参数是�
 - **时序**：`output` 报告本 tick 的值；状态在 step 结束时的值从下一个 tick 起生效。宿主依次调用初始化（tick 0 之前，求值全部 `state`），然后每个 tick 调用一次 `step`。
 - **故障**：下列情况会让本次 step 失败，世界状态保持不变，并报告源码位置和调用栈：整数溢出、除以零、浮点结果不是有限值、下标越界、map 中没有该键、重复插入同一个键、删除仍有连接的实体、`assert` 不成立、调用嵌套超过 2000 层、超出指令预算（默认每次调用 2 亿条）。
 - **值语义的代价**：数组、map、记录和 Space 共享存储，写入时才复制。`x = x.update(...)`、`xs.append(v)`、`a.b[i] = v` 这类写法会直接原地修改，不复制整个值。
-- **确定性**：`sin`、`cos`、`exp`、`ln`、`atan2` 用纯 Rust 实现，不调用系统数学库；`random()` 使用 splitmix64，以卡带种子开始，它的状态属于世界：快照、分叉和回放哈希都包含它；浮点数按最短往返格式打印。
+- **确定性**：`sin`、`cos`、`exp`、`ln`、`atan2` 用纯 Rust 实现，不调用系统数学库；`random` 与 `randomInt` 使用 splitmix64，以卡带种子开始，它的状态属于世界：快照、分叉和回放哈希都包含它；浮点数按最短往返格式打印。
 
 ## 渲染
 

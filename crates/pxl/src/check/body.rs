@@ -588,6 +588,12 @@ impl<'c> Body<'c> {
             ExprKind::Binary(op, l, r) => self.binary(*op, l, r, hint, e.span),
             ExprKind::Try(inner) => self.try_expr(inner, e.span),
             ExprKind::Match(subject, arms) => self.match_expr(subject, arms, hint, false).0,
+            ExprKind::If(cond, then, otherwise) => {
+                self.expect(cond, &Ty::Bool);
+                let t = self.expr(then, hint);
+                self.expect(otherwise, &t);
+                t
+            }
             ExprKind::Tuple(_) => {
                 self.ck.error(
                     "syntax.tuple",
@@ -1023,7 +1029,7 @@ impl<'c> Body<'c> {
                 Some(names) => Some(
                     names
                         .iter()
-                        .map(|n| (n.to_string(), Ty::Float, false))
+                        .map(|n| (n.to_string(), Ty::Float, true)) // every coordinate defaults to 0.0
                         .collect(),
                 ),
                 None => {
@@ -1333,7 +1339,7 @@ impl<'c> Body<'c> {
             "trim" => fixed(self, &[Str], Str),
             "parseInt" => fixed(self, &[Str], Ty::option(Int)),
             "parseFloat" => fixed(self, &[Str], Ty::option(Float)),
-            "random" => fixed(self, &[], Float),
+            "random" => fixed(self, &[Float, Float], Float),
             "randomInt" => fixed(self, &[Int, Int], Int),
             "int" => fixed(self, &[Float], Int),
             "float" => fixed(self, &[Int], Float),

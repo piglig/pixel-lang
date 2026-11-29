@@ -11,16 +11,16 @@ enum Kind { Fish(fish: Fish), Crab(vx: float), Bubble(vz: float), Weed }
 fn Tank() -> Space[Kind, bool] {
     var tank: Space[Kind, bool] = Space()
     for i in range(0, 7) {
-        let depth = random() * 26.0 - 14.0
-        let speed = 0.08 + random() * 0.12
-        let vx = match i % 2 == 0 { true => speed, false => -speed }
-        tank = tank.insert("fish-" + string(i), Point3{x: random() * 36.0 - 18.0, y: 1.0, z: depth}, .Fish(Fish{vx, depth, phase: random() * 6.28}))
+        let depth = random(-14.0, 12.0)
+        let speed = random(0.08, 0.2)
+        let vx = if i % 2 == 0 { speed } else { -speed }
+        tank = tank.insert("fish-" + string(i), Point3{x: random(-18.0, 18.0), y: 1.0, z: depth}, .Fish(Fish{vx, depth, phase: random(0.0, 6.28)}))
     }
     for i in range(0, 2) {
         tank = tank.insert("crab-" + string(i), Point3{x: float(i) * 20.0 - 10.0, y: 1.0, z: 17.0}, .Crab(0.05 + float(i) * 0.03))
     }
     for i, x in [-17.0, -11.0, 4.0, 15.0] {
-        tank = tank.insert("weed-" + string(i), Point3{x, y: 0.0, z: 15.2}, .Weed)
+        tank = tank.insert("weed-" + string(i), Point3{x, z: 15.2}, .Weed)
     }
     return tank
 }
@@ -45,7 +45,7 @@ export flow Aquarium() -> [Point3] {
             },
             .Crab(vx) => {
                 let turned = Bounce(e.position.x, vx, 18.0)
-                tank = tank.move(e.id, e.position + Vec3{x: turned, y: 0.0, z: 0.0}).setPayload(e.id, .Crab(turned))
+                tank = tank.move(e.id, e.position + Vec3{x: turned}).setPayload(e.id, .Crab(turned))
             },
             .Bubble(vz) => {
                 if e.position.z < -19.0 {
@@ -53,7 +53,7 @@ export flow Aquarium() -> [Point3] {
                     tank = tank.remove(e.id)
                 } else {
                     let wobble = sin(float(tick) * 0.3 + e.position.x) * 0.05
-                    tank = tank.move(e.id, e.position + Vec3{x: wobble, y: 0.0, z: vz})
+                    tank = tank.move(e.id, e.position + Vec3{x: wobble, z: vz})
                 }
             },
             .Weed => {}
@@ -62,7 +62,7 @@ export flow Aquarium() -> [Point3] {
     if tick % 9 == 0 {
         let weeds = c.Filter(tank.entities(), fn(e) = e.payload == Kind.Weed)
         let from = weeds[randomInt(0, len(weeds))].position
-        tank = tank.insert("bubble-" + string(bubbles), from + Vec3{x: 0.0, y: 1.0, z: -2.0}, .Bubble(-0.25 - random() * 0.15))
+        tank = tank.insert("bubble-" + string(bubbles), from + Vec3{y: 1.0, z: -2.0}, .Bubble(random(-0.4, -0.25)))
         bubbles += 1
     }
     output popped
@@ -70,7 +70,7 @@ export flow Aquarium() -> [Point3] {
 
 fn Draw(e: Entity[Kind]) -> v.Mark {
     let sprite = match e.payload {
-        .Fish(f) => match f.vx > 0.0 { true => v.Shape.Sprite("fish-right", 0.3), false => v.Shape.Sprite("fish-left", 0.3) },
+        .Fish(f) => if f.vx > 0.0 { v.Shape.Sprite("fish-right", 0.3) } else { v.Shape.Sprite("fish-left", 0.3) },
         .Crab(_) => v.Shape.Sprite("crab", 0.3),
         .Bubble(_) => v.Shape.Sprite("bubble", 0.22),
         .Weed => v.Shape.Sprite("weed", 0.32)
@@ -79,12 +79,12 @@ fn Draw(e: Entity[Kind]) -> v.Mark {
 }
 
 export view AquariumView(s: Aquarium.State, popped: Aquarium.Output) -> v.Scene = v.Scene{
-    camera: .Top(Point3{x: 0.0, y: 0.0, z: 0.0}, 42.0),
+    camera: .Top(Point3{}, 42.0),
     background: v.Rgb(10, 34, 58),
     marks: c.Concat(
         [
-            v.Mark{key: "sand", at: Point3{x: 0.0, y: -1.0, z: 19.5}, shape: .Box(Vec3{x: 64.0, y: 0.5, z: 4.0}), style: v.Flat(v.Rgb(196, 168, 110))},
-            v.Mark{key: "light", at: Point3{x: 0.0, y: -2.0, z: -21.0}, shape: .Box(Vec3{x: 64.0, y: 0.5, z: 0.6}), style: v.Glow(v.Rgb(90, 170, 220))}
+            v.Mark{key: "sand", at: Point3{y: -1.0, z: 19.5}, shape: .Box(Vec3{x: 64.0, y: 0.5, z: 4.0}), style: v.Flat(v.Rgb(196, 168, 110))},
+            v.Mark{key: "light", at: Point3{y: -2.0, z: -21.0}, shape: .Box(Vec3{x: 64.0, y: 0.5, z: 0.6}), style: v.Glow(v.Rgb(90, 170, 220))}
         ],
         c.Map(s.tank.entities(), Draw)
     ),

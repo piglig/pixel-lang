@@ -875,17 +875,25 @@ impl<'a> Compiler<'a> {
                 match &ty {
                     Ty::Point3 | Ty::Vec3 => {
                         let mut regs = [0 as Reg; 3];
-                        let order: Vec<&FieldInit> = ["x", "y", "z"]
+                        // Coordinates left out are 0.0.
+                        let order: Vec<Option<&FieldInit>> = ["x", "y", "z"]
                             .iter()
                             .map(|n| fields.iter().find(|f| f.name.text == *n))
-                            .collect::<Option<_>>()
-                            .ok_or("internal: point field")?;
+                            .collect();
                         for i in 0..3 {
                             let later: Vec<&Expr> = order[i + 1..]
                                 .iter()
+                                .flatten()
                                 .filter_map(|f| f.value.as_ref())
                                 .collect();
-                            regs[i] = self.field_operand(order[i], &later)?;
+                            regs[i] = match order[i] {
+                                Some(f) => self.field_operand(f, &later)?,
+                                None => {
+                                    let t = self.temp()?;
+                                    self.emit(Op::Float(t, 0.0), span);
+                                    t
+                                }
+                            };
                         }
                         self.emit(Op::P3(ty == Ty::Vec3, dst, regs[0], regs[1], regs[2]), span);
                     }
@@ -975,6 +983,17 @@ impl<'a> Compiler<'a> {
                 self.patch(at, ok);
             }
             ExprKind::Match(subject, arms) => self.match_(subject, arms, Some(dst))?,
+            ExprKind::If(cond, then, otherwise) => {
+                let mut skip = Vec::new();
+                self.branch(cond, false, &mut skip)?;
+                self.expr_to(then, dst)?;
+                let done = self.emit(Op::Jump(0), span);
+                let at = self.here();
+                self.patch_all(skip, at);
+                self.expr_to(otherwise, dst)?;
+                let end = self.here();
+                self.patch(done, end);
+            }
             ExprKind::Tuple(items) => {
                 let a = self.args_to(items)?;
                 self.emit(Op::Tuple(dst, a, items.len() as u16), span);
@@ -1854,6 +1873,11 @@ fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
             args.iter().for_each(&mut go);
         }
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
+            go(a);
+            go(b);
+        }
+        ExprKind::If(c, a, b) => {
+            go(c);
             go(a);
             go(b);
         }

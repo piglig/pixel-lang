@@ -409,7 +409,7 @@ fn flow_state_advances_and_faults_roll_back() {
 
 #[test]
 fn random_and_log_are_deterministic() {
-    let src = "flow T() -> [int] {\n let a = randomInt(0, 10)\n let b = randomInt(-5, 5)\n log(\"drew \" + string(a))\n assert(random() < 1.0, \"float in [0, 1)\")\n output [a, b]\n}";
+    let src = "flow T() -> [int] {\n let a = randomInt(0, 10)\n let b = randomInt(-5, 5)\n log(\"drew \" + string(a))\n assert(random(2.0, 3.0) < 3.0, \"float in [2, 3)\")\n output [a, b]\n}";
     let run_once = || {
         let mut w = world(src);
         let outs = outputs(&mut w, 50);
@@ -431,7 +431,7 @@ fn random_and_log_are_deterministic() {
 
 #[test]
 fn random_state_travels_with_snapshots_and_faults() {
-    let src = "import \"std/view.pxl\" as v\nflow T(fail: Option[bool]) -> int {\n state drawn = randomInt(0, 1000)\n drawn = randomInt(0, 1000000)\n match fail { .Some(true) => { assert(false, \"asked to fail\") }, _ => {} }\n output drawn\n}\nview V(s: T.State) -> v.Scene = v.Scene{camera: .Top(Point3{x: random(), y: 0.0, z: 0.0}, 10.0), background: v.Rgb(0, 0, 0), marks: []}";
+    let src = "import \"std/view.pxl\" as v\nflow T(fail: Option[bool]) -> int {\n state drawn = randomInt(0, 1000)\n drawn = randomInt(0, 1000000)\n match fail { .Some(true) => { assert(false, \"asked to fail\") }, _ => {} }\n output drawn\n}\nview V(s: T.State) -> v.Scene = v.Scene{camera: .Top(Point3{x: random(0.0, 1.0)}, 10.0), background: v.Rgb(0, 0, 0), marks: []}";
     let idle = || vec![pxvm::Value::none()];
     let fail = || vec![pxvm::Value::some(pxvm::Value::Bool(true))];
     let mut plain = world(src);
@@ -453,7 +453,7 @@ fn random_state_travels_with_snapshots_and_faults() {
     assert_eq!(show(&w, &again), expected[1]);
     // A view draws what the state holds; it cannot draw random numbers.
     let f = w.view("main.pxl", "V").unwrap_err();
-    assert!(f.message.contains("random()"), "{}", f.message);
+    assert!(f.message.contains("random and randomInt"), "{}", f.message);
 }
 
 #[test]
@@ -779,4 +779,44 @@ fn compound_assignment_on_vectors() {
         program.show(&w.step_idle().unwrap()),
         "Point3{x: 5.0, y: 6.0, z: 12.0}"
     );
+}
+
+#[test]
+fn if_as_a_value() {
+    let src = "flow T() -> [string] {\n state n = 0\n var out: [string] = []\n for x in [-2, 0, 5] {\n  out.append(if x < 0 { \"neg\" } else if x == 0 { \"zero\" } else { \"pos\" })\n }\n n = if n > 0 { n } else { n + 1 }\n out.append(string(n))\n output out\n}";
+    let program = Rc::new(pxvm::build(&files(src)).unwrap());
+    let mut w = World::new(program.clone(), "main.pxl", "T", 0, BTreeMap::new()).unwrap();
+    assert_eq!(
+        program.show(&w.step_idle().unwrap()),
+        "[\"neg\", \"zero\", \"pos\", \"1\"]"
+    );
+    assert_eq!(
+        program.show(&w.step_idle().unwrap()),
+        "[\"neg\", \"zero\", \"pos\", \"1\"]"
+    );
+}
+
+#[test]
+fn vector_coordinates_default_to_zero() {
+    let src =
+        "flow T() -> [Vec3] {\n state y = 2.0\n output [Vec3{}, Vec3{y}, Vec3{z: y, x: 1.0}]\n}";
+    let program = Rc::new(pxvm::build(&files(src)).unwrap());
+    let mut w = World::new(program.clone(), "main.pxl", "T", 0, BTreeMap::new()).unwrap();
+    assert_eq!(
+        program.show(&w.step_idle().unwrap()),
+        "[Vec3{x: 0.0, y: 0.0, z: 0.0}, Vec3{x: 0.0, y: 2.0, z: 0.0}, Vec3{x: 1.0, y: 0.0, z: 2.0}]"
+    );
+}
+
+#[test]
+fn random_stays_in_its_range() {
+    let src = "flow T() -> bool {\n var ok = true\n for _i in range(0, 2000) {\n  let x = random(-3.0, 5.0)\n  ok = ok && x >= -3.0 && x < 5.0\n }\n output ok\n}";
+    let mut w = world(src);
+    assert_eq!(outputs(&mut w, 3), ["true", "true", "true"]);
+    for bad in ["random(1.0, 1.0)", "random(2.0, 1.0)"] {
+        let src = format!("flow T() -> float {{\n output {bad}\n}}");
+        let mut w = world(&src);
+        let f = w.step_idle().unwrap_err();
+        assert!(f.message.contains("upper bound"), "{}", f.message);
+    }
 }

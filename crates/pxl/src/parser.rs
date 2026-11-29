@@ -973,6 +973,7 @@ impl<'a> Parser<'a> {
                 ExprKind::MapLit(k, v, entries)
             }
             Tok::Kw(Kw::Match) => self.match_expr()?,
+            Tok::Kw(Kw::If) => self.if_expr()?,
             Tok::Kw(Kw::Fn) => self.lambda()?,
             _ => return self.error("an expression"),
         };
@@ -1006,6 +1007,41 @@ impl<'a> Parser<'a> {
         let body = self.body();
         self.no_struct = saved;
         Ok(ExprKind::Lambda(params, ret, Box::new(body?)))
+    }
+
+    /// `if c { a } else if d { b } else { c }`: each branch holds one expression.
+    fn if_expr(&mut self) -> PResult<ExprKind> {
+        self.bump();
+        let cond = self.header_expr()?;
+        let then = self.branch_expr()?;
+        if !self.eat_kw(Kw::Else) {
+            return self.error("`else` (an if used as a value needs both branches)");
+        }
+        let otherwise = if self.is_kw(Kw::If) {
+            let start = self.span();
+            let kind = self.if_expr()?;
+            let span = start.to(self.prev_span());
+            self.expr_node(kind, span)
+        } else {
+            self.branch_expr()?
+        };
+        Ok(ExprKind::If(
+            Box::new(cond),
+            Box::new(then),
+            Box::new(otherwise),
+        ))
+    }
+
+    fn branch_expr(&mut self) -> PResult<Expr> {
+        self.expect_op("{")?;
+        let saved = std::mem::replace(&mut self.no_struct, false);
+        self.skip_nl();
+        let e = self.expr();
+        self.no_struct = saved;
+        let e = e?;
+        self.skip_nl();
+        self.expect_op("}")?;
+        Ok(e)
     }
 
     fn match_expr(&mut self) -> PResult<ExprKind> {

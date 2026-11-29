@@ -3,7 +3,7 @@ record Road { cost: int, enabled: bool = true }
 fn Network() -> Space[string, Road] {
     var network: Space[string, Road] = Space()
     for i, name in ["A", "B", "C", "D"] {
-        network = network.insert(name, Point3{x: float(i), y: 0.0, z: float(i)}, name)
+        network = network.insert(name, Point3{x: float(i), z: float(i)}, name)
     }
     network = network.connect("A-B", network.entityId("A"), network.entityId("B"), Road{cost: 5})
     network = network.connect("A-C", network.entityId("A"), network.entityId("C"), Road{cost: 20})

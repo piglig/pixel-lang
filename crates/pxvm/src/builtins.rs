@@ -62,7 +62,7 @@ pub fn rng_next(state: &mut u64) -> u64 {
 }
 
 const NO_RANDOM: &str =
-    "random() is only available while a flow runs; a view draws what the state holds";
+    "random and randomInt are only available while a flow runs; a view draws what the state holds";
 
 pub fn call(program: &Program, b: Builtin, args: &[Value], env: &mut Env) -> R<Value> {
     use Builtin::*;
@@ -169,8 +169,16 @@ pub fn call(program: &Program, b: Builtin, args: &[Value], env: &mut Env) -> R<V
             _ => Value::none(),
         },
         Random => {
+            let (lo, hi) = (float(&args[0])?, float(&args[1])?);
+            if !(hi > lo && (hi - lo).is_finite()) {
+                return Err(format!(
+                    "random({lo:?}, {hi:?}): the upper bound must be above the lower bound"
+                ));
+            }
             let s = env.random.as_deref_mut().ok_or(NO_RANDOM)?;
-            Value::Float((rng_next(s) >> 11) as f64 * (1.0 / (1u64 << 53) as f64))
+            let unit = (rng_next(s) >> 11) as f64 * (1.0 / (1u64 << 53) as f64);
+            // Rounding can land exactly on hi; the range stays half-open.
+            Value::Float((lo + (hi - lo) * unit).min(hi.next_down()))
         }
         RandomInt => {
             let (lo, hi) = (int(&args[0])?, int(&args[1])?);

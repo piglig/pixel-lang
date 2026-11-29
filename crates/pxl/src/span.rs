@@ -88,6 +88,10 @@ impl SourceMap {
     }
 
     pub fn render(&self, d: &Diagnostic) -> String {
+        // Some diagnostics belong to no file, such as an entry file that does not exist.
+        if self.files.get(d.span.file.0 as usize).is_none() {
+            return d.to_string();
+        }
         let (line, col) = self.line_col(d.span);
         let path = self.path(d.span.file);
         let source = self.text(d.span.file).lines().nth(line - 1).unwrap_or("");

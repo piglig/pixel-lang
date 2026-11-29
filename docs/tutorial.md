@@ -72,11 +72,11 @@ import "std/view.pxl" as v
 export flow Meadow() -> Point3 {
     state angle = 0.0
     angle += 0.05
-    output Point3{x: cos(angle) * 8.0, y: 0.0, z: sin(angle) * 8.0}
+    output Point3{x: cos(angle) * 8.0, z: sin(angle) * 8.0}
 }
 
 export view MeadowView(s: Meadow.State, at: Meadow.Output) -> v.Scene = v.Scene{
-    camera: .Top(Point3{x: 0.0, y: 0.0, z: 0.0}, 28.0),
+    camera: .Top(Point3{}, 28.0),
     background: v.Rgb(11, 16, 32),
     marks: [v.Mark{key: "fly", at, shape: .Dot(0.3), style: v.Glow(v.Rgb(255, 236, 120))}]
 }
@@ -92,7 +92,7 @@ pixel play fireflies --watch
 
 - `Meadow.State` 是编译器为 flow 生成的记录，字段就是全部 state，这里是 `s.angle`。`Meadow.Output` 是输出类型，这里是 `Point3`。
 - `.Top(center, height)` 是俯视相机：X 向右，Z 向下，`height` 是画面纵向看到的世界长度。
-- `at` 是 `at: at` 的简写。
+- `at` 是 `at: at` 的简写。`Point3` 和 `Vec3` 省略的坐标是 `0.0`：`Point3{}` 是原点，`Point3{x: 1.0, z: 2.0}` 在地面上。
 - 相邻两个 tick 中 `key` 相同的 mark 会被插值，所以 20 tick/秒的世界在屏幕上看起来也是连续的。
 - `int` 和 `float` 不能混用：`0.05` 不能写成 `0`，要转换就用 `float(n)`、`int(x)`。
 
@@ -109,20 +109,20 @@ const Edge = 12.0
 record Fly { drift: Vec3 }
 
 fn Somewhere() -> Point3 {
-    return Point3{x: random() * Edge * 2.0 - Edge, y: 0.0, z: random() * Edge * 2.0 - Edge}
+    return Point3{x: random(-Edge, Edge), z: random(-Edge, Edge)}
 }
 
 fn Hatch(count: int) -> Space[Fly, bool] {
     var meadow: Space[Fly, bool] = Space()
     for i in range(0, count) {
-        meadow = meadow.insert("fly-" + string(i), Somewhere(), Fly{drift: Vec3{x: 0.0, y: 0.0, z: 0.0}})
+        meadow = meadow.insert("fly-" + string(i), Somewhere(), Fly{drift: Vec3{}})
     }
     return meadow
 }
 
 // A small random wander that stays inside the meadow.
 fn Wander(at: Point3, drift: Vec3) -> Vec3 {
-    var d = drift * 0.9 + Vec3{x: random() - 0.5, y: 0.0, z: random() - 0.5} * 0.02
+    var d = drift * 0.9 + Vec3{x: random(-0.5, 0.5), z: random(-0.5, 0.5)} * 0.02
     if at.x + d.x < -Edge || at.x + d.x > Edge { d = d with {x: -d.x} }
     if at.z + d.z < -Edge || at.z + d.z > Edge { d = d with {z: -d.z} }
     return d
@@ -138,7 +138,7 @@ export flow Meadow() -> int {
 }
 
 export view MeadowView(s: Meadow.State) -> v.Scene = v.Scene{
-    camera: .Top(Point3{x: 0.0, y: 0.0, z: 0.0}, 28.0),
+    camera: .Top(Point3{}, 28.0),
     background: v.Rgb(11, 16, 32),
     marks: c.Map(s.meadow.entities(), fn(e) = v.Mark{key: e.id.key, at: e.position, shape: .Dot(0.3), style: v.Glow(v.Rgb(255, 236, 120))})
 }
@@ -146,7 +146,7 @@ export view MeadowView(s: Meadow.State) -> v.Scene = v.Scene{
 
 - `Space[Fly, bool]` 的第二个参数是连接（link）的载荷类型。这个世界不用连接，随便填一个类型就行。
 - 空的 Space 要写出类型：`var meadow: Space[Fly, bool] = Space()`，编译器从变量的类型推断出 `Space()` 的类型参数。
-- `random()` 返回 `[0, 1)` 的浮点数。它是**确定性的**：种子来自清单的 `seed`，同一张卡带在任何机器上抽到的数都一样。它只能在 flow 运行时调用，view 里调用会报错，因为画面不能改变世界。
+- `random(lo, hi)` 返回 `[lo, hi)` 之间的浮点数，`randomInt(lo, hi)` 返回整数。它是**确定性的**：种子来自清单的 `seed`，同一张卡带在任何机器上抽到的数都一样。它只能在 flow 运行时调用，view 里调用会报错，因为画面不能改变世界。
 - `for fly in meadow.entities()` 遍历的是循环开始时的快照，循环体里给 `meadow` 赋新值不会影响这次遍历。
 - `d with {x: -d.x}` 生成一个只改了 `x` 的副本。
 - `c.Map` 来自标准库 `std/collections.pxl`。匿名函数 `fn(e) = ...` 的参数类型由上下文推断。
@@ -170,21 +170,21 @@ const Tau = 6.283185307179586
 record Fly { phase: float, drift: Vec3 }
 
 fn Somewhere() -> Point3 {
-    return Point3{x: random() * Edge * 2.0 - Edge, y: 0.0, z: random() * Edge * 2.0 - Edge}
+    return Point3{x: random(-Edge, Edge), z: random(-Edge, Edge)}
 }
 
 fn Hatch(meadow: Space[Fly, bool], count: int) -> Space[Fly, bool] {
     var out = meadow
     for _i in range(0, count) {
         let key = "fly-" + string(out.size())
-        out = out.insert(key, Somewhere(), Fly{phase: random(), drift: Vec3{x: 0.0, y: 0.0, z: 0.0}})
+        out = out.insert(key, Somewhere(), Fly{phase: random(0.0, 1.0), drift: Vec3{}})
     }
     return out
 }
 
 // A small random wander that stays inside the meadow.
 fn Wander(at: Point3, drift: Vec3) -> Vec3 {
-    var d = drift * 0.9 + Vec3{x: random() - 0.5, y: 0.0, z: random() - 0.5} * 0.02
+    var d = drift * 0.9 + Vec3{x: random(-0.5, 0.5), z: random(-0.5, 0.5)} * 0.02
     if at.x + d.x < -Edge || at.x + d.x > Edge { d = d with {x: -d.x} }
     if at.z + d.z < -Edge || at.z + d.z > Edge { d = d with {z: -d.z} }
     return d
@@ -213,16 +213,16 @@ export flow Meadow() -> int {
 }
 
 fn Draw(e: Entity[Fly]) -> v.Mark {
-    let lit = e.payload.phase < 0.12
-    let style = match lit {
-        true => v.Style{fill: v.Rgb(255, 236, 120), glow: 0.9},
-        false => v.Style{fill: v.Rgb(90, 110, 60), opacity: 0.6}
+    let style = if e.payload.phase < 0.12 {
+        v.Style{fill: v.Rgb(255, 236, 120), glow: 0.9}
+    } else {
+        v.Style{fill: v.Rgb(90, 110, 60), opacity: 0.6}
     }
     return v.Mark{key: e.id.key, at: e.position, shape: .Dot(0.3), style}
 }
 
 export view MeadowView(s: Meadow.State, flashes: Meadow.Output) -> v.Scene = v.Scene{
-    camera: .Top(Point3{x: 0.0, y: 0.0, z: 0.0}, 28.0),
+    camera: .Top(Point3{}, 28.0),
     background: v.Rgb(11, 16, 32),
     marks: c.Map(s.meadow.entities(), Draw),
     labels: [v.Label{text: "fireflies " + string(s.meadow.size()) + "  flashing " + string(flashes)}]
@@ -232,6 +232,7 @@ export view MeadowView(s: Meadow.State, flashes: Meadow.Output) -> v.Scene = v.S
 - **为什么要 `let before = meadow`**：所有萤火虫都应该看到同一个"上一刻"。如果在循环里直接读 `meadow`，先更新的萤火虫会影响后更新的，结果取决于遍历顺序。先留一份旧快照，读旧的、写新的。值语义让这份快照几乎没有代价：写入时才复制。
 - `before.neighbors(fly.id, Sight)` 返回半径内的其他实体，按插入顺序排列。实体多的时候它会自动用网格索引。
 - `Hatch` 现在接收一个已有的 Space，下一步还要用它往草地里加萤火虫。`for _i in ...` 里的下划线表示这个变量用不到。
+- `if` 也可以当值用：`let style = if 条件 { 甲 } else { 乙 }`。这时 `else` 必须写，每个分支是一个表达式。
 - 状态在本步里可以随便改。如果某一步出了故障（整数溢出、下标越界、`assert` 失败……），这一步的所有修改连同抽过的随机数一起作废，世界停在上一刻，播放器会显示出错的源码位置。
 
 用 `pixel run fireflies --ticks 600` 看输出：开始时每个 tick 只有零星几只在闪，几百个 tick 之后，会有一个 tick 输出 `60`，整片草地一起闪。

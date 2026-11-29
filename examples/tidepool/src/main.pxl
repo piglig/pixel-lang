@@ -9,9 +9,9 @@ record Fish { velocity: Vec3, size: float }
 fn School(count: int) -> Space[Fish, bool] {
     var pond: Space[Fish, bool] = Space()
     for i in range(0, count) {
-        let at = Point3{x: random() * (Edge * 2.0) - Edge, y: 0.0, z: random() * (Edge * 2.0) - Edge}
-        let velocity = Vec3{x: random() - 0.5, y: 0.0, z: random() - 0.5}
-        pond = pond.insert("fish-" + string(i), at, Fish{velocity, size: 0.4 + random() * 0.6})
+        let at = Point3{x: random(-Edge, Edge), z: random(-Edge, Edge)}
+        let velocity = Vec3{x: random(-0.5, 0.5), z: random(-0.5, 0.5)}
+        pond = pond.insert("fish-" + string(i), at, Fish{velocity, size: random(0.4, 1.0)})
     }
     return pond
 }
@@ -20,19 +20,19 @@ fn School(count: int) -> Space[Fish, bool] {
 export flow Pond() -> int {
     state pond = School(24)
     for fish in pond.entities() {
-        let turn = Vec3{x: (random() - 0.5) * 0.1, y: 0.0, z: (random() - 0.5) * 0.1}
+        let turn = Vec3{x: random(-0.05, 0.05), z: random(-0.05, 0.05)}
         var velocity = fish.payload.velocity + turn
         let ahead = fish.position + velocity * 0.2
         if ahead.x < -Edge || ahead.x > Edge { velocity = velocity with {x: -velocity.x} }
         if ahead.z < -Edge || ahead.z > Edge { velocity = velocity with {z: -velocity.z} }
-        let at = Point3{x: clamp(ahead.x, -Edge, Edge), y: 0.0, z: clamp(ahead.z, -Edge, Edge)}
+        let at = Point3{x: clamp(ahead.x, -Edge, Edge), z: clamp(ahead.z, -Edge, Edge)}
         pond = pond.move(fish.id, at).setPayload(fish.id, fish.payload with {velocity})
     }
     output pond.size()
 }
 
 export view PondView(s: Pond.State) -> v.Scene = v.Scene{
-    camera: .Top(Point3{x: 0.0, y: 0.0, z: 0.0}, 44.0),
+    camera: .Top(Point3{}, 44.0),
     background: v.Rgb(4, 20, 26),
     marks: c.Map(s.pond.entities(), fn(e) = v.Mark{
         key: e.id.key,

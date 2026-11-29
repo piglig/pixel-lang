@@ -21,15 +21,15 @@ enum Event { Startle(x: float, y: float, z: float) }
 
 fn Toward(v: Vec3, speed: float) -> Vec3 {
     let len = v.length()
-    if len < 0.000001 { return Vec3{x: speed, y: 0.0, z: 0.0} }
+    if len < 0.000001 { return Vec3{x: speed} }
     return v * (speed / len)
 }
 
 fn Hatch() -> Space[Bird, bool] {
     var sky: Space[Bird, bool] = Space()
     for i in range(0, Birds) {
-        let at = Point3{x: random() * 20.0 - 10.0, y: 14.0 + random() * 10.0, z: random() * 20.0 - 10.0}
-        let heading = Vec3{x: random() - 0.5, y: (random() - 0.5) * 0.2, z: random() - 0.5}
+        let at = Point3{x: random(-10.0, 10.0), y: random(14.0, 24.0), z: random(-10.0, 10.0)}
+        let heading = Vec3{x: random(-0.5, 0.5), y: random(-0.1, 0.1), z: random(-0.5, 0.5)}
         sky = sky.insert("bird-" + string(i), at, Bird{velocity: Toward(heading, 0.5)})
     }
     return sky
@@ -37,7 +37,7 @@ fn Hatch() -> Space[Bird, bool] {
 
 // Pushes back from the walls of the box, harder the further a bird has strayed.
 fn Walls(p: Point3) -> Vec3 {
-    var push = Vec3{x: 0.0, y: 0.0, z: 0.0}
+    var push = Vec3{}
     if p.x < -Edge { push = push with {x: (-Edge - p.x) * 0.02} }
     if p.x > Edge { push = push with {x: (Edge - p.x) * 0.02} }
     if p.z < -Edge { push = push with {z: (-Edge - p.z) * 0.02} }
@@ -57,9 +57,9 @@ fn Steer(sky: Space[Bird, bool], bird: Entity[Bird], lure: Point3) -> Vec3 {
     let near = sky.neighbors(bird.id, Sight)
     var velocity = bird.payload.velocity
     if len(near) > 0 {
-        var center = Vec3{x: 0.0, y: 0.0, z: 0.0}
-        var heading = Vec3{x: 0.0, y: 0.0, z: 0.0}
-        var apart = Vec3{x: 0.0, y: 0.0, z: 0.0}
+        var center = Vec3{}
+        var heading = Vec3{}
+        var apart = Vec3{}
         for other in near {
             let offset = other.position - bird.position
             center += offset
@@ -103,11 +103,9 @@ export flow Flock(event: Option[Event]) -> float {
 }
 
 fn Center(sky: Space[Bird, bool]) -> Point3 {
-    let sum = c.Fold(sky.entities(), Vec3{x: 0.0, y: 0.0, z: 0.0}, fn(acc, e) = acc + (e.position - Origin()))
-    return Origin() + sum / float(sky.size())
+    let sum = c.Fold(sky.entities(), Vec3{}, fn(acc, e) = acc + (e.position - Point3{}))
+    return Point3{} + sum / float(sky.size())
 }
-
-fn Origin() -> Point3 = Point3{x: 0.0, y: 0.0, z: 0.0}
 
 // A grid on the ground gives the eye something to measure depth against.
 fn Ground() -> [v.Mark] {
@@ -115,8 +113,8 @@ fn Ground() -> [v.Mark] {
     let style = v.Style{fill: v.Rgb(70, 90, 110), opacity: 0.5}
     for i in range(0, 7) {
         let t = -Edge + float(i) * (Edge / 3.0)
-        lines.append(v.Mark{key: "grid-x" + string(i), at: Point3{x: t, y: 0.0, z: -Edge}, shape: .Line(Point3{x: t, y: 0.0, z: Edge}, 0.15), style})
-        lines.append(v.Mark{key: "grid-z" + string(i), at: Point3{x: -Edge, y: 0.0, z: t}, shape: .Line(Point3{x: Edge, y: 0.0, z: t}, 0.15), style})
+        lines.append(v.Mark{key: "grid-x" + string(i), at: Point3{x: t, z: -Edge}, shape: .Line(Point3{x: t, z: Edge}, 0.15), style})
+        lines.append(v.Mark{key: "grid-z" + string(i), at: Point3{x: -Edge, z: t}, shape: .Line(Point3{x: Edge, z: t}, 0.15), style})
     }
     return lines
 }
@@ -133,7 +131,7 @@ fn Draw(e: Entity[Bird]) -> [v.Mark] {
         },
         v.Mark{
             key: e.id.key + "-shadow",
-            at: Point3{x: e.position.x, y: 0.0, z: e.position.z},
+            at: Point3{x: e.position.x, z: e.position.z},
             shape: .Dot(0.3),
             style: v.Style{fill: v.Rgb(10, 14, 20), opacity: 0.35}
         }
@@ -146,7 +144,7 @@ export view FlockView(s: Flock.State, height: Flock.Output) -> v.Scene {
         for m in Draw(e) { marks.append(m) }
     }
     return v.Scene{
-        camera: .Orbit(Point3{x: 0.0, y: 14.0, z: 0.0}, 70.0, float(s.turn) * 0.3, 18.0),
+        camera: .Orbit(Point3{y: 14.0}, 70.0, float(s.turn) * 0.3, 18.0),
         background: v.Rgb(27, 36, 51),
         marks,
         labels: [v.Label{text: "starlings " + string(s.sky.size()) + "  height " + string(round(height))}]

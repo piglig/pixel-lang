@@ -52,11 +52,16 @@ impl Checked {
     pub fn check_entry(&self, entry: &str, flow: &str, view: Option<&str>) -> Vec<Diagnostic> {
         let mut out = Vec::new();
         let Some(ck) = &self.checker else { return out };
-        let Some(m) = ck.modules.iter().position(|m| m.path == entry) else {
-            return out;
-        };
         let file = self.sources.find(entry).unwrap_or(FileId(0));
         let at = Span::new(file, 0, 0);
+        let Some(m) = ck.modules.iter().position(|m| m.path == entry) else {
+            out.push(Diagnostic::new(
+                "entry.missing",
+                Span::new(FileId(u32::MAX), 0, 0),
+                format!("the entry file src/{entry} does not exist"),
+            ));
+            return out;
+        };
         let scope = &ck.modules[m].scope;
         let flow_id = match scope.get(flow) {
             Some(Global::Flow(f)) => Some(*f),

@@ -1,5 +1,5 @@
 fn Room() -> Space[string, string] {
-    let origin = Point3{x: 0.0, y: 0.0, z: 0.0}
+    let origin = Point3{}
     let room: Space[string, string] = Space()
     return room.insert("observer", origin, "observer").insert("visitor", origin, "visitor")
 }
@@ -11,6 +11,6 @@ export flow Neighbors() -> int {
     let observer = room.entityId("observer")
     let visitor = room.entityId("visitor")
     let z = float(tick % 80) / 10.0
-    room = room.move(visitor, Point3{x: 0.0, y: 0.0, z: z})
+    room = room.move(visitor, Point3{z: z})
     output len(room.neighbors(observer, 2.0))
 }

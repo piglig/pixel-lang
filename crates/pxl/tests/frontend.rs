@@ -590,3 +590,33 @@ fn compound_assignment_on_vectors() {
         "type.operator",
     );
 }
+
+#[test]
+fn if_as_a_value() {
+    ok("fn Sign(n: int) -> string = if n < 0 { \"-\" } else if n == 0 { \"0\" } else { \"+\" }\nfn Pick(lit: bool) -> Option[int] {\n let v: Option[int] = if lit {\n  .Some(1)\n } else { .None }\n return v\n}");
+    err(
+        "fn F(n: int) -> int = if n { 1 } else { 2 }",
+        "type.mismatch",
+    );
+    err(
+        "fn F(n: int) -> int = if n > 0 { 1 } else { 2.0 }",
+        "type.mismatch",
+    );
+    err("fn F(n: int) -> int = if n > 0 { 1 }", "syntax.expected");
+}
+
+#[test]
+fn missing_entry_file_is_reported() {
+    for files in [vec![], vec![("other.pxl", "fn F() -> int = 1")]] {
+        let c = check(&files);
+        let d = c.check_entry("main.pxl", "Flow", None);
+        assert_eq!(
+            d.iter().map(|d| d.code).collect::<Vec<_>>(),
+            ["entry.missing"]
+        );
+        assert!(c
+            .sources
+            .render(&d[0])
+            .contains("src/main.pxl does not exist"));
+    }
+}

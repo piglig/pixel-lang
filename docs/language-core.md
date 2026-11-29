@@ -15,7 +15,7 @@ PixelLang 是确定性的空间模拟语言：写一个世界和它的规则，�
 | 控制流 | `let` / `var`、`if`、`while`、`for ... in`、`break` / `continue`、带守卫和元组模式的穷尽 `match`、`?` 传播、`with` 更新 |
 | 空间 | `Space[T, L]`、`EntityId` / `LinkId`、`Entity[T]` / `Link[L]` 快照、`Point3` / `Vec3`（不再带坐标系参数）；查询与更新：`insert`、`get`、`move`、`setPayload`、`remove`、`connect`、`disconnect`、`setLinkPayload`、`neighbors`、`outgoing`、`incoming`、`entities`、`links`、`size` |
 | 时间 | `flow Name(event) -> Output`：`state` / `output`，参数就是每个 tick 的事件；状态是 step 内的变量，结束时的值留到下一个 tick，由宿主按 tick 推进，主体内可读 `tick`；PixelLang 代码不能自己实例化或推进 flow |
-| 新增 | `view`；`random()` 与 `randomInt()`（确定性随机数，状态属于世界）；`log`（确定性日志，写进回放）；记录字段默认值；任何支持 `==` 的类型（包括记录）都可以做 map 键；泛型约束简化为 `Eq` / `Ord` / `Num` |
+| 新增 | `view`；`random(lo, hi)` 与 `randomInt(lo, hi)`（确定性随机数，状态属于世界）；作为值的 `if` 表达式；`log`（确定性日志，写进回放）；记录字段默认值；任何支持 `==` 的类型（包括记录）都可以做 map 键；泛型约束简化为 `Eq` / `Ord` / `Num` |
 | 标准库 | `std/collections`（`Map`、`Filter`、`Fold`、`Sorted`、`GroupBy` 等）与 `std/view`，二者都用 PixelLang 编写 |
 
 ## 删除
@@ -34,7 +34,7 @@ PixelLang 是确定性的空间模拟语言：写一个世界和它的规则，�
 | flow 自身的参数列表（`flow Pond() step(event)` 中的 `()`） | 代码不能实例化 flow，卡带入口也不能带参数，这组参数永远是空的；`step` 的参数直接成为 flow 的参数 |
 | 显式类型实参 `f::[T](x)`、`Space::[T, L]()` | 泛型由实参和上下文推断；推断不出来时给变量加类型标注，与空数组 `let xs: [int] = []` 的写法一致 |
 | `require(id)`、`requireLink(id)` | 与 `get` 重复；示例中没有用到，用 `get` 加 `match` 处理缺失 |
-| `Rng` 类型、`Rng(seed)`、`seed()`、`rng.int()` / `rng.float()` | `Rng` 是值类型，传给函数会悄悄复制，调用方的序列不前进，示例里因此出现过重复的随机数；还要在状态里保存 rng 并每步复制、写回。改为内置的 `random()` 和 `randomInt(lo, hi)`，状态由世界保存 |
+| `Rng` 类型、`Rng(seed)`、`seed()`、`rng.int()` / `rng.float()` | `Rng` 是值类型，传给函数会悄悄复制，调用方的序列不前进，示例里因此出现过重复的随机数；还要在状态里保存 rng 并每步复制、写回。改为内置的 `random(lo, hi)` 和 `randomInt(lo, hi)`，状态由世界保存 |
 | `next name = value` 与"状态在本步内只读" | 每个状态都要先复制成 `var`，最后再 `next` 写回；现在状态本身就是 step 内的变量 |
 | 类型名 `float64` | `int` 也是 64 位却不叫 `int64`；统一为 `float` |
 | 项目清单、本地依赖包、项目测试框架 | 卡带清单取代项目清单；测试以后再设计成语言内的 `test` 声明 |

@@ -301,6 +301,8 @@ pub enum ExprKind {
     /// `expr?`
     Try(Box<Expr>),
     Match(Box<Expr>, Vec<Arm>),
+    /// `if cond { a } else { b }` as a value; the `else` is required.
+    If(Box<Expr>, Box<Expr>, Box<Expr>),
     /// Match subject tuple `(a, b)`; only valid directly under `match`.
     Tuple(Vec<Expr>),
     Lambda(Vec<LambdaParam>, Option<TypeExpr>, Box<Body>),
