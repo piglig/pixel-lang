@@ -33,7 +33,7 @@ fn Bounce(x: float64, vx: float64, limit: float64) -> float64 {
 
 // Each tick: everything moves; a bubble leaves a weed now and then; bubbles at the
 // surface pop. The output lists where they popped, for the view's ring effects.
-export flow Aquarium() step() -> [Point3] {
+export flow Aquarium() -> [Point3] {
     state tank = Tank()
     state rng = Rng(seed() + 9)
     state bubbles = 0

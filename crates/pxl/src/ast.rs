@@ -126,7 +126,7 @@ pub struct EnumDecl {
 #[derive(Debug, Clone)]
 pub struct FlowDecl {
     pub name: Name,
-    pub params: Vec<Param>,
+    /// What the host passes to each step.
     pub step: Vec<Param>,
     pub output: Option<TypeExpr>,
     pub body: Block,

@@ -95,7 +95,7 @@ fn Bounce(v: Vec3, p: Point3) -> Vec3 {
     return out
 }
 
-export flow Pool() step() -> Report {
+export flow Pool() -> Report {
     state pool = StartPool()
     state rng = Rng(seed() + 7)
     state born = 0

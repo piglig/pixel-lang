@@ -15,7 +15,7 @@ fn world(src: &str) -> World {
 
 /// Evaluates `expr` of type `ty` inside a one-tick flow; `decls` go before it.
 fn eval_with(decls: &str, ty: &str, expr: &str) -> Result<String, String> {
-    let src = format!("{decls}\nflow T() step() -> {ty} {{\n    output {expr}\n}}\n");
+    let src = format!("{decls}\nflow T() -> {ty} {{\n    output {expr}\n}}\n");
     let program = Rc::new(pxvm::build(&files(&src)).map_err(|e| format!("build: {e}"))?);
     let mut w = World::new(program.clone(), "main.pxl", "T", 42, BTreeMap::new())
         .map_err(|f| f.render(&program))?;
@@ -293,7 +293,7 @@ fn recursion_and_limits() {
     let decls = "fn Fib(n: int) -> int { if n < 2 { return n }\n return Fib(n - 1) + Fib(n - 2) }\nfn Down(n: int) -> int { if n == 0 { return 0 }\n return Down(n - 1) }\nfn Spin() -> int { var i = 0\n while true { i += 1 }\n return i }";
     assert_eq!(run(decls, "int", "Fib(20)"), "6765");
     assert!(fault(decls, "int", "Down(100000)").contains("nested deeper"));
-    let src = format!("{decls}\nflow T() step() -> int {{\n output Spin()\n}}");
+    let src = format!("{decls}\nflow T() -> int {{\n output Spin()\n}}");
     let program = Rc::new(pxvm::build(&files(&src)).unwrap());
     let mut w = World::new(program, "main.pxl", "T", 1, BTreeMap::new()).unwrap();
     w.budget = 1_000_000;
@@ -387,7 +387,7 @@ fn vectors() {
 
 #[test]
 fn flow_state_advances_and_faults_roll_back() {
-    let mut w = world("flow T() step(n: Option[int]) -> int {\n state total = 0\n let add = match n { .Some(x) => x, .None => 1 }\n assert(add >= 0, \"negative\")\n next total = total + add + tick\n output total\n}");
+    let mut w = world("flow T(n: Option[int]) -> int {\n state total = 0\n let add = match n { .Some(x) => x, .None => 1 }\n assert(add >= 0, \"negative\")\n next total = total + add + tick\n output total\n}");
     // `output` reports this tick's state; `next` takes effect from the following tick.
     assert_eq!(outputs(&mut w, 3), ["0", "1", "3"]);
     let p = w.program().show(w.state());
@@ -406,7 +406,7 @@ fn flow_state_advances_and_faults_roll_back() {
 
 #[test]
 fn rng_seed_and_log_are_deterministic() {
-    let src = "flow T() step() -> [int] {\n state rng = Rng(seed())\n var r = rng\n let a = r.int(0, 10)\n let b = r.int(-5, 5)\n log(\"drew \" + string(a))\n assert(r.float() < 1.0, \"float in [0, 1)\")\n next rng = r\n output [a, b]\n}";
+    let src = "flow T() -> [int] {\n state rng = Rng(seed())\n var r = rng\n let a = r.int(0, 10)\n let b = r.int(-5, 5)\n log(\"drew \" + string(a))\n assert(r.float() < 1.0, \"float in [0, 1)\")\n next rng = r\n output [a, b]\n}";
     let run_once = || {
         let mut w = world(src);
         let outs = outputs(&mut w, 50);
@@ -424,7 +424,7 @@ fn rng_seed_and_log_are_deterministic() {
 
 #[test]
 fn inputs_are_readable() {
-    let src = "flow T() step() -> [int] {\n state xs = Parse()\n output xs\n}\nfn Parse() -> [int] {\n var out: [int] = []\n match inputText(\"data.csv\") {\n  .Some(text) => { for part in split(trim(text), \",\") { match parseInt(part) { .Some(n) => { out.append(n) }, .None => {} } } },\n  .None => {}\n }\n return out\n}";
+    let src = "flow T() -> [int] {\n state xs = Parse()\n output xs\n}\nfn Parse() -> [int] {\n var out: [int] = []\n match inputText(\"data.csv\") {\n  .Some(text) => { for part in split(trim(text), \",\") { match parseInt(part) { .Some(n) => { out.append(n) }, .None => {} } } },\n  .None => {}\n }\n return out\n}";
     let program = Rc::new(pxvm::build(&files(src)).unwrap());
     let inputs = BTreeMap::from([("data.csv".to_string(), "4,5,x,6\n".to_string())]);
     let mut w = World::new(program.clone(), "main.pxl", "T", 0, inputs).unwrap();
@@ -538,7 +538,7 @@ fn snapshots_replay_exactly() {
 
 #[test]
 fn literals_round_trip_through_show() {
-    let src = "enum Cmd { Go(steps: int, why: string), Stop }\nrecord Pos { at: Point3, tags: [string], seen: map[string, bool] }\nflow T() step(c: Option[Cmd], p: Pos, r: Result[float64, Cmd]) -> int {\n output 0\n}";
+    let src = "enum Cmd { Go(steps: int, why: string), Stop }\nrecord Pos { at: Point3, tags: [string], seen: map[string, bool] }\nflow T(c: Option[Cmd], p: Pos, r: Result[float64, Cmd]) -> int {\n output 0\n}";
     let program = pxvm::build(&files(src)).unwrap();
     let types = program.flows[0].step_types.clone();
     let text = "Some(Go(3, \"up \\\"now\\\"\")), Pos{at: Point3{x: 1.0, y: -2.5, z: 1e21}, tags: [\"a\"], seen: map{\"x\": true}}, Err(Stop)";
@@ -608,7 +608,7 @@ fn Sum() -> int {\n    var i = 0\n    var total = 0\n    while i < Count {\n    
         "\"1000 3.0 pool-a true\""
     );
     let program = pxvm::build(&files(&format!(
-        "{decls}\nflow T() step() -> int {{\n    output Sum()\n}}\n"
+        "{decls}\nflow T() -> int {{\n    output Sum()\n}}\n"
     )))
     .unwrap();
     let sum = program
@@ -631,7 +631,7 @@ fn Sum() -> int {\n    var i = 0\n    var total = 0\n    while i < Count {\n    
     let lib = BTreeMap::from([
         (
             "main.pxl".to_string(),
-            "import \"lib.pxl\" as lib\nflow T() step() -> int {\n    output lib.Size * 2\n}\n"
+            "import \"lib.pxl\" as lib\nflow T() -> int {\n    output lib.Size * 2\n}\n"
                 .to_string(),
         ),
         ("lib.pxl".to_string(), "export const Size = 21".to_string()),
@@ -666,7 +666,7 @@ fn Run() -> string {\n    var s = Shape.Pair(1, 2)\n    var out = \"\"\n    matc
 #[test]
 fn threaded_jumps_still_hit_the_budget() {
     // `continue` from inside an `if` jumps to a jump back to the loop head.
-    let src = "fn Spin() -> int {\n    var i = 0\n    while true {\n        if i % 2 == 0 { i += 1\n continue }\n        i -= 1\n    }\n    return i\n}\nflow T() step() -> int {\n output Spin()\n}";
+    let src = "fn Spin() -> int {\n    var i = 0\n    while true {\n        if i % 2 == 0 { i += 1\n continue }\n        i -= 1\n    }\n    return i\n}\nflow T() -> int {\n output Spin()\n}";
     let program = Rc::new(pxvm::build(&files(src)).unwrap());
     let mut w = World::new(program, "main.pxl", "T", 1, BTreeMap::new()).unwrap();
     w.budget = 1_000_000;

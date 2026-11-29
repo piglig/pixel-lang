@@ -527,8 +527,7 @@ impl<'a> Compiler<'a> {
             .collect();
         let n = states.len();
 
-        let params: Vec<&str> = d.params.iter().map(|p| p.name.text.as_str()).collect();
-        self.start(format!("{} init", info.name), info.module, &params)?;
+        self.start(format!("{} init", info.name), info.module, &[])?;
         let mut slots = Vec::new();
         for (name, e) in &states {
             let r = self.new_local()?;
@@ -597,7 +596,6 @@ impl<'a> Compiler<'a> {
             module: self.ck.modules[info.module as usize].path.clone(),
             init,
             step,
-            params: info.params.iter().map(|(n, _)| n.clone()).collect(),
             step_params: info
                 .step
                 .iter()

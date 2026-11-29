@@ -434,13 +434,6 @@ impl<'a> Parser<'a> {
     fn flow_decl(&mut self) -> PResult<FlowDecl> {
         self.bump();
         let name = self.ident()?;
-        let params = self.params()?;
-        match self.peek() {
-            Tok::Ident(s) if s == "step" => {
-                self.bump();
-            }
-            _ => return self.error("`step`"),
-        }
         let step = self.params()?;
         let output = if self.eat_op("->") {
             Some(self.ty()?)
@@ -450,7 +443,6 @@ impl<'a> Parser<'a> {
         let body = self.block()?;
         Ok(FlowDecl {
             name,
-            params,
             step,
             output,
             body,

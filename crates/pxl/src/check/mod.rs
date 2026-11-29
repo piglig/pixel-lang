@@ -224,7 +224,6 @@ impl Checker {
                             name: name.text.clone(),
                             module,
                             export: item.export,
-                            params: vec![],
                             step: vec![],
                             output: Ty::Unit,
                             state,
@@ -302,23 +301,12 @@ impl Checker {
             let ItemKind::Flow(d) = self.item(module, item).kind.clone() else {
                 unreachable!()
             };
-            let params = self.params(&d.params, module, &[]);
             let step = self.params(&d.step, module, &[]);
-            for (name, _) in &step {
-                if params.iter().any(|(n, _)| n == name) {
-                    self.error(
-                        "name.duplicate",
-                        d.name.span,
-                        format!("{name} is both a flow parameter and a step parameter"),
-                    );
-                }
-            }
             let output = d
                 .output
                 .as_ref()
                 .map_or(Ty::Unit, |t| self.resolve_type(t, module, &[]));
             let info = &mut self.decls.flows[f];
-            info.params = params;
             info.step = step;
             info.output = output;
         }

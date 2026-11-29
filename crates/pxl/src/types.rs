@@ -150,7 +150,6 @@ pub struct FlowInfo {
     pub name: String,
     pub module: ModId,
     pub export: bool,
-    pub params: Vec<(String, Ty)>,
     pub step: Vec<(String, Ty)>,
     pub output: Ty,
     /// The synthesized `Name.State` record.

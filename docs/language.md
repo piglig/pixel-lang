@@ -14,7 +14,7 @@ export const Edge = 20.0
 export record Fish { velocity: Vec3, size: float64 = 1.0 }
 export enum Event { Feed(amount: int), Storm }
 export fn Speed(f: Fish) -> float64 = f.velocity.length()
-export flow Pond() step(event: Option[Event]) -> int { ... }
+export flow Pond(event: Option[Event]) -> int { ... }
 export view PondView(s: Pond.State, last: Pond.Output) -> v.Scene { ... }
 ```
 
@@ -117,10 +117,10 @@ let moved = world.move(id, Point3{x: 1.0, y: 0.0, z: 0.0})
 
 ## flow：世界的规则
 
-宿主每个 tick 调用一次 `step`。
+flow 的参数就是每个 tick 宿主传入的事件。宿主每个 tick 调用一次 `step`，没有事件时 `Option` 参数为 `None`。
 
 ```pixellang
-export flow Pond() step(event: Option[Event]) -> int {
+export flow Pond(event: Option[Event]) -> int {
     state fish = School(24)            // 状态声明必须写在最前面，只在创建时求值一次
     state rng = Rng(seed())
     var r = rng                        // 状态在本步内只读；复制到 var 再修改
@@ -131,10 +131,9 @@ export flow Pond() step(event: Option[Event]) -> int {
 }
 ```
 
-- 本步内可以读取 `tick`（从 0 开始的步数）、step 参数和全部状态。
+- 本步内可以读取 `tick`（从 0 开始的步数）、flow 参数和全部状态；`state` 的初始值只能读取前面的状态，看不到 flow 参数。
 - `state` / `next` / `output` 只能出现在 flow 主体的顶层；flow 内不能 `return`。
 - 编译器为每个 flow 生成记录类型 `Pond.State`（字段即全部状态），`Pond.Output` 是输出类型的别名。
-- 作为卡带入口的 flow 不能有参数。
 
 ## view：世界的样子
 

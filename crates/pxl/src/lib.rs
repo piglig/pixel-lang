@@ -59,17 +59,7 @@ impl Checked {
         let at = Span::new(file, 0, 0);
         let scope = &ck.modules[m].scope;
         let flow_id = match scope.get(flow) {
-            Some(Global::Flow(f)) => {
-                let info = &ck.decls.flows[*f as usize];
-                if !info.params.is_empty() {
-                    out.push(Diagnostic::new(
-                        "entry.flow",
-                        info.span,
-                        format!("the cartridge flow {flow} must take no parameters"),
-                    ));
-                }
-                Some(*f)
-            }
+            Some(Global::Flow(f)) => Some(*f),
             _ => {
                 out.push(Diagnostic::new(
                     "entry.flow",

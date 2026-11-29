@@ -131,15 +131,12 @@ pub(super) fn check_flow(ck: &mut Checker, f: FlowId) {
         states: vec![],
         nexts: vec![],
     });
-    for (p, (_, ty)) in d.params.iter().zip(&info.params) {
-        b.declare(&p.name, ty.clone(), false, "flow parameter");
-    }
     let stmts = &d.body.stmts;
     let state_count = stmts
         .iter()
         .take_while(|s| matches!(s.kind, StmtKind::State { .. }))
         .count();
-    // State initializers see flow parameters and earlier states only.
+    // State initializers see earlier states only.
     for s in &stmts[..state_count] {
         let StmtKind::State { name, ty, init } = &s.kind else {
             unreachable!()

@@ -35,7 +35,7 @@ fn Relax(network: Space[string, Road], previous: [int]) -> [int] {
 }
 
 // Distances settle one round per tick. At tick 3 the shortcut A-D opens.
-export flow Routes() step() -> [int] {
+export flow Routes() -> [int] {
     state network = Network()
     state distances: [int] = [0, -1, -1, -1]
     var current = network

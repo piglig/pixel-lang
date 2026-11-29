@@ -5,7 +5,7 @@ fn Room() -> Space[string, string] {
 
 // An observer stays at the origin while a visitor walks away along Z and comes back.
 // The output is how many entities the observer sees within 2 meters.
-export flow Neighbors() step() -> int {
+export flow Neighbors() -> int {
     state room = Room()
     let observer = room.entityId("observer")
     let visitor = room.entityId("visitor")

@@ -49,11 +49,6 @@ impl World {
             .flow(module, flow)
             .ok_or_else(|| Fault::new(format!("{module} has no flow {flow}")))?;
         let meta = &program.flows[f as usize];
-        if !meta.params.is_empty() {
-            return Err(Fault::new(format!(
-                "flow {flow} takes parameters; a world can only start a flow without them"
-            )));
-        }
         let mut world = World {
             program: program.clone(),
             flow: f,

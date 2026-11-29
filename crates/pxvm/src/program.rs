@@ -329,7 +329,6 @@ pub struct FlowMeta {
     pub module: String,
     pub init: u32,
     pub step: u32,
-    pub params: Vec<String>,
     /// Step parameters and whether the host may pass None for them.
     pub step_params: Vec<(String, bool)>,
     pub step_types: Vec<TypeDesc>,

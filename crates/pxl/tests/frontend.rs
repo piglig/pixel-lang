@@ -325,43 +325,43 @@ const VIEW_HEAD: &str = "import \"std/view.pxl\" as v\n";
 
 #[test]
 fn flow_rules() {
-    ok("flow F() step(n: int) -> int {\n state total = 0\n next total = total + n + tick\n output total\n}");
+    ok("flow F(n: int) -> int {\n state total = 0\n next total = total + n + tick\n output total\n}");
     err(
-        "flow F() step() -> int {\n let x = 1\n state s = 0\n output x\n}",
+        "flow F() -> int {\n let x = 1\n state s = 0\n output x\n}",
         "flow.state",
     );
     err(
-        "flow F() step() -> int {\n state s = 0\n next t = 1\n output s\n}",
+        "flow F() -> int {\n state s = 0\n next t = 1\n output s\n}",
         "flow.next",
     );
     err(
-        "flow F() step() -> int {\n state s = 0\n next s = 1\n next s = 2\n output s\n}",
+        "flow F() -> int {\n state s = 0\n next s = 1\n next s = 2\n output s\n}",
         "flow.next",
     );
-    err("flow F() step() -> int {\n state s = 0\n}", "flow.output");
+    err("flow F() -> int {\n state s = 0\n}", "flow.output");
     err(
-        "flow F() step() -> int {\n state s = 0\n output s\n next s = 1\n}",
+        "flow F() -> int {\n state s = 0\n output s\n next s = 1\n}",
         "flow.output",
     );
-    err("flow F() step() -> int {\n return 1\n}", "flow.return");
+    err("flow F() -> int {\n return 1\n}", "flow.return");
     err(
-        "flow F() step(b: bool) -> int {\n state s = 0\n if b { next s = 1 }\n output s\n}",
+        "flow F(b: bool) -> int {\n state s = 0\n if b { next s = 1 }\n output s\n}",
         "flow.placement",
     );
-    err("flow F() step(n: int) {\n state s = n\n}", "name.unknown");
+    err("flow F(n: int) {\n state s = n\n}", "name.unknown");
     err("fn f() -> int = tick", "name.unknown");
-    err("flow F() step() {\n state s = 0\n s = 1\n}", "type.assign");
-    err("flow F() step() {\n state xs = []\n}", "type.infer");
+    err("flow F() {\n state s = 0\n s = 1\n}", "type.assign");
+    err("flow F() {\n state xs = []\n}", "type.infer");
 }
 
 #[test]
 fn flow_state_type_is_usable() {
-    ok(&format!("{VIEW_HEAD}flow F() step() -> int {{\n state count = 0\n state names: [string] = []\n next count = count + 1\n output count\n}}\nfn Total(s: F.State) -> int = s.count + len(s.names)"));
+    ok(&format!("{VIEW_HEAD}flow F() -> int {{\n state count = 0\n state names: [string] = []\n next count = count + 1\n output count\n}}\nfn Total(s: F.State) -> int = s.count + len(s.names)"));
 }
 
 #[test]
 fn view_rules() {
-    let flow = "flow F() step() -> int {\n state n = 0\n output n\n}\nflow G() step() {\n state m = 0\n}\n";
+    let flow = "flow F() -> int {\n state n = 0\n output n\n}\nflow G() {\n state m = 0\n}\n";
     let scene = "v.Scene{camera: .Top(Point3{x: 0.0, y: 0.0, z: 0.0}, 10.0), background: v.Rgb(0, 0, 0), marks: []}";
     ok(&format!(
         "{VIEW_HEAD}{flow}view V(s: F.State, last: F.Output) -> v.Scene = {scene}"
@@ -389,7 +389,7 @@ fn view_rules() {
 
 #[test]
 fn entry_contract() {
-    let src = "import \"std/view.pxl\" as v\nflow A(x: int) step() {\n state s = x\n}\nflow B() step() {\n state s = 0\n}\nview V(s: B.State) -> v.Scene = v.Scene{camera: .Top(Point3{x: 0.0, y: 0.0, z: 0.0}, 1.0), background: v.Rgb(0, 0, 0), marks: []}";
+    let src = "import \"std/view.pxl\" as v\nflow A(x: int) {\n state s = 0\n}\nflow B() {\n state s = 0\n}\nview V(s: B.State) -> v.Scene = v.Scene{camera: .Top(Point3{x: 0.0, y: 0.0, z: 0.0}, 1.0), background: v.Rgb(0, 0, 0), marks: []}";
     let c = check(&[("main.pxl", src)]);
     assert!(c.ok(), "{}", c.report());
     assert!(c.check_entry("main.pxl", "B", Some("V")).is_empty());
@@ -399,8 +399,9 @@ fn entry_contract() {
             .map(|d| d.code)
             .collect::<Vec<_>>()
     };
-    assert_eq!(codes("A", None), ["entry.flow"]);
-    assert_eq!(codes("A", Some("V")), ["entry.flow", "entry.view"]);
+    // Step parameters are fine: the host passes them each tick.
+    assert!(codes("A", None).is_empty());
+    assert_eq!(codes("A", Some("V")), ["entry.view"]);
     assert_eq!(codes("Missing", None), ["entry.flow"]);
     assert_eq!(codes("B", Some("Nope")), ["entry.view"]);
 }
@@ -551,4 +552,18 @@ fn constants_are_not_shadowed() {
     err("const Limit = 3\nfn f() { let Limit = 4 }", "name.shadow");
     err("const Limit = 3\nfn f(Limit: int) {}", "name.shadow");
     ok("const Limit = 3\nfn f(x: int) -> bool = match x { n if n == Limit => true, _ => false }");
+}
+
+#[test]
+fn flows_take_only_step_parameters() {
+    // A state is set up before any step, so it cannot see the step's parameters.
+    let c = check(&[(
+        "main.pxl",
+        "flow F(x: int) -> int {\n state s = x\n output s + x\n}",
+    )]);
+    assert!(!c.ok());
+    assert!(c.report().contains("x"), "{}", c.report());
+    // The old form with a separate `step(...)` list is gone.
+    let c = check(&[("main.pxl", "flow F() step(x: int) -> int {\n output x\n}")]);
+    assert!(!c.ok());
 }
