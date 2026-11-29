@@ -42,15 +42,12 @@ impl Replay {
             .enumerate()
             .map(|(i, l)| (i + 1, l.trim()))
             .filter(|(_, l)| !l.is_empty() && !l.starts_with('#'));
-        let first = lines.next();
-        let mut pending = match first {
+        // The header line is optional.
+        let first = match lines.next() {
             Some((_, l)) if l == HEADER => None,
             other => other,
         };
-        loop {
-            let Some((n, line)) = pending.take().or_else(|| lines.next()) else {
-                break;
-            };
+        for (n, line) in first.into_iter().chain(lines) {
             let bad = |why: &str| Err(format!("line {n}: {why}"));
             let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
             let rest = rest.trim();

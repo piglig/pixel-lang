@@ -48,8 +48,11 @@ pub fn write_png(payload: &[u8], cover: &Cover, title: Option<&[u8]>) -> Result<
     let stride = WIDTH as usize * 3;
     let mut img = vec![0u8; stride * height as usize];
     let fill = |img: &mut [u8], y0: u32, y1: u32, rgb: [u8; 3]| {
-        for px in img[y0 as usize * stride..y1 as usize * stride].chunks_exact_mut(3) {
-            px.copy_from_slice(&rgb);
+        for px in img[y0 as usize * stride..y1 as usize * stride]
+            .as_chunks_mut::<3>()
+            .0
+        {
+            *px = rgb;
         }
     };
 

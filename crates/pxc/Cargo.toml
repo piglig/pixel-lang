@@ -4,6 +4,7 @@ description = "PixelLang cartridge v2 container: PNG cover, label strip and pxCa
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 crc32fast = "1"

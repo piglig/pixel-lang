@@ -72,7 +72,9 @@ fn strip_chunks(file: &[u8], rgba: bool) -> Vec<u8> {
     let mut pixels = buf[..info.buffer_size()].to_vec();
     if rgba {
         pixels = pixels
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect();
     }

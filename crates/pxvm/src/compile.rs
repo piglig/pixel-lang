@@ -1964,10 +1964,8 @@ fn may_change(e: &Expr, name: &str) -> bool {
                 }
             }
         }
-        ExprKind::Match(_, arms) => {
-            if arms.iter().any(|a| matches!(a.body, ArmBody::Block(_))) {
-                changes = true;
-            }
+        ExprKind::Match(_, arms) if arms.iter().any(|a| matches!(a.body, ArmBody::Block(_))) => {
+            changes = true;
         }
         _ => {}
     });

@@ -4,5 +4,6 @@ description = "PixelLang language frontend: lexer, parser and type checker"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]

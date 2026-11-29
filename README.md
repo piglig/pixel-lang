@@ -8,7 +8,7 @@
 
 PixelLang is a deterministic language for spatial simulations. Write a world and its rules, pack it into a cartridge — a PNG whose cover shows the world and whose label strip carries the program — and anyone can replay it exactly, pause it, rewind to any tick and fork it.
 
-> **v2 is being rebuilt from scratch in Rust.** The whole toolchain — compiler, VM, cartridge container, renderer and CLI — is one Rust codebase. The v1 implementation (Python host, self-hosted compiler, C backend) lives on the `main` branch.
+> **v2 is a rebuild from scratch in Rust.** The whole toolchain — compiler, VM, cartridge container, renderer and CLI — is one Rust codebase. The v1 implementation (Python host, self-hosted compiler, C backend) is kept at the `v1` tag.
 
 ## Status
 
