@@ -6,7 +6,7 @@ use std::rc::Rc;
 use pxl::span::Span;
 
 use crate::builtins;
-use crate::program::{Arith, BField, Op, Program};
+use crate::program::{Arith, BField, Cmp, Op, Program, Reg};
 use crate::value::{Closure, Record, Value, Variant, OPTION, P3, RESULT};
 
 /// Deepest call nesting before a run fails with a fault.
@@ -66,16 +66,11 @@ struct Frame {
     func: u32,
     pc: usize,
     base: usize,
+    /// The caller's register that receives the result.
+    ret: Reg,
 }
 
 type R<T> = Result<T, String>;
-
-fn int(v: Value) -> R<i64> {
-    match v {
-        Value::Int(i) => Ok(i),
-        other => Err(format!("internal: expected int, found {}", other.kind())),
-    }
-}
 
 fn float(v: Value) -> R<f64> {
     match v {
@@ -197,6 +192,36 @@ fn index_of(len: usize, i: i64) -> R<usize> {
     Ok(i as usize)
 }
 
+/// Whether `a <c> b` holds, for any comparable values.
+fn holds(c: Cmp, a: &Value, b: &Value) -> R<bool> {
+    Ok(match (a, b) {
+        (Value::Int(x), Value::Int(y)) => c.holds(*x, *y),
+        (Value::Float(x), Value::Float(y)) => match c {
+            Cmp::Eq => x == y,
+            Cmp::Ne => x != y,
+            Cmp::Lt => x < y,
+            Cmp::Le => x <= y,
+            Cmp::Gt => x > y,
+            Cmp::Ge => x >= y,
+        },
+        _ => match c {
+            Cmp::Eq => a == b,
+            Cmp::Ne => a != b,
+            _ => {
+                let ord = compare(a, b)?;
+                match c {
+                    Cmp::Lt => ord.is_lt(),
+                    Cmp::Le => ord.is_le(),
+                    Cmp::Gt => ord.is_gt(),
+                    _ => ord.is_ge(),
+                }
+            }
+        },
+    })
+}
+
+const OVERFLOW: &str = "integer overflow";
+
 /// Runs `func` with `args` to completion. `budget` caps executed instructions.
 pub fn call(
     program: &Program,
@@ -214,7 +239,7 @@ pub fn call(
     };
     let argc = args.len();
     vm.stack.extend(args);
-    vm.enter(func, argc, None).map_err(|m| vm.fault(m))?;
+    vm.enter(func, argc, 0, None).map_err(|m| vm.fault(m))?;
     match vm.run(env) {
         Ok(v) => Ok(v),
         Err(m) => {
@@ -229,6 +254,7 @@ pub fn call(
 
 struct Vm<'p> {
     program: &'p Program,
+    /// Frames of registers, the innermost last.
     stack: Vec<Value>,
     frames: Vec<Frame>,
     budget: u64,
@@ -258,39 +284,112 @@ impl<'p> Vm<'p> {
         }
     }
 
-    fn enter(&mut self, func: u32, argc: usize, captures: Option<&[Value]>) -> R<()> {
+    /// Starts a frame whose first `argc` registers are the values on top of the stack.
+    fn enter(&mut self, func: u32, argc: usize, ret: Reg, captures: Option<&[Value]>) -> R<()> {
         if self.frames.len() >= MAX_CALL_DEPTH {
             return Err(format!("calls nested deeper than {MAX_CALL_DEPTH}"));
         }
         let f = &self.program.funcs[func as usize];
         let base = self.stack.len() - argc;
-        self.stack.resize(base + f.locals as usize, Value::Unit);
+        self.stack.resize(base + f.regs as usize, Value::Unit);
         if let Some(caps) = captures {
             for (slot, v) in f.captures.iter().zip(caps) {
                 self.stack[base + *slot as usize] = v.clone();
             }
         }
-        self.frames.push(Frame { func, pc: 0, base });
+        self.frames.push(Frame {
+            func,
+            pc: 0,
+            base,
+            ret,
+        });
         Ok(())
     }
 
-    fn pop(&mut self) -> Value {
-        self.stack.pop().unwrap_or_default()
+    /// Moves `n` registers from `at` onto the top of the stack, as a callee's arguments.
+    fn push_args(&mut self, at: usize, n: usize) {
+        for k in 0..n {
+            let v = std::mem::take(&mut self.stack[at + k]);
+            self.stack.push(v);
+        }
     }
 
-    fn drain(&mut self, n: usize) -> Vec<Value> {
-        let at = self.stack.len().saturating_sub(n);
-        self.stack.split_off(at)
+    fn take_range(&mut self, at: usize, n: usize) -> Vec<Value> {
+        self.stack[at..at + n]
+            .iter_mut()
+            .map(std::mem::take)
+            .collect()
     }
 
     fn run(&mut self, env: &mut Env) -> R<Value> {
         let program = self.program;
         let mut frame = self.frames.len() - 1;
-        let mut code: &[Op] = &program.funcs[self.frames[frame].func as usize].code;
+        let mut func = &program.funcs[self.frames[frame].func as usize];
+        let mut code: &[Op] = &func.code;
         let mut base = self.frames[frame].base;
+        // Registers at or above this are temporaries, moved out when read.
+        let mut tmp0 = func.locals as usize;
         let mut pc = 0usize;
         let limit = self.budget;
         let mut steps: u64 = 0;
+        macro_rules! reg {
+            ($r:expr) => {
+                self.stack[base + $r as usize]
+            };
+        }
+        macro_rules! get {
+            ($r:expr) => {{
+                let r = $r as usize;
+                if r >= tmp0 {
+                    std::mem::take(&mut self.stack[base + r])
+                } else {
+                    self.stack[base + r].clone()
+                }
+            }};
+        }
+        macro_rules! done {
+            ($r:expr) => {{
+                let r = $r as usize;
+                if r >= tmp0 {
+                    self.stack[base + r] = Value::Unit;
+                }
+            }};
+        }
+        macro_rules! clear {
+            ($a:expr, $n:expr) => {{
+                let at = base + $a as usize;
+                for v in &mut self.stack[at..at + $n as usize] {
+                    *v = Value::Unit;
+                }
+            }};
+        }
+        macro_rules! ints {
+            ($a:expr, $b:expr) => {
+                match (&reg!($a), &reg!($b)) {
+                    (Value::Int(x), Value::Int(y)) => (*x, *y),
+                    _ => return Err("internal: expected ints".into()),
+                }
+            };
+        }
+        macro_rules! floats {
+            ($a:expr, $b:expr) => {
+                match (&reg!($a), &reg!($b)) {
+                    (Value::Float(x), Value::Float(y)) => (*x, *y),
+                    _ => return Err("internal: expected floats".into()),
+                }
+            };
+        }
+        macro_rules! enter_frame {
+            () => {{
+                frame = self.frames.len() - 1;
+                let f = &self.frames[frame];
+                func = &program.funcs[f.func as usize];
+                code = &func.code;
+                base = f.base;
+                tmp0 = func.locals as usize;
+                pc = f.pc;
+            }};
+        }
         loop {
             steps += 1;
             let op = code[pc];
@@ -298,70 +397,93 @@ impl<'p> Vm<'p> {
             // A plain field, so a fault can report its position without touching the frame.
             self.pc = pc;
             match op {
-                Op::Unit => self.stack.push(Value::Unit),
-                Op::Bool(b) => self.stack.push(Value::Bool(b)),
-                Op::Int(i) => self.stack.push(Value::Int(i)),
-                Op::Float(f) => self.stack.push(Value::Float(f)),
-                Op::Const(c) => self.stack.push(program.consts[c as usize].clone()),
-                Op::Load(s) => {
-                    let v = self.stack[base + s as usize].clone();
-                    self.stack.push(v);
+                Op::Unit(d) => reg!(d) = Value::Unit,
+                Op::Bool(d, b) => reg!(d) = Value::Bool(b),
+                Op::Int(d, i) => reg!(d) = Value::Int(i),
+                Op::Float(d, f) => reg!(d) = Value::Float(f),
+                Op::Const(d, c) => reg!(d) = program.consts[c as usize].clone(),
+                Op::Move(d, s) => {
+                    let v = get!(s);
+                    reg!(d) = v;
                 }
-                Op::Store(s) => {
-                    let v = self.pop();
-                    self.stack[base + s as usize] = v;
+                Op::Take(d, s) => {
+                    let v = std::mem::take(&mut reg!(s));
+                    reg!(d) = v;
                 }
-                Op::Take(s) => {
-                    let v = std::mem::take(&mut self.stack[base + s as usize]);
-                    self.stack.push(v);
+                Op::AddI(d, a, b) => {
+                    let (x, y) = ints!(a, b);
+                    reg!(d) = Value::Int(x.checked_add(y).ok_or(OVERFLOW)?);
                 }
-                Op::Pop => {
-                    self.stack.pop();
+                Op::SubI(d, a, b) => {
+                    let (x, y) = ints!(a, b);
+                    reg!(d) = Value::Int(x.checked_sub(y).ok_or(OVERFLOW)?);
                 }
-                Op::Swap => {
-                    let n = self.stack.len();
-                    self.stack.swap(n - 1, n - 2);
+                Op::MulI(d, a, b) => {
+                    let (x, y) = ints!(a, b);
+                    reg!(d) = Value::Int(x.checked_mul(y).ok_or(OVERFLOW)?);
                 }
-                Op::AddI | Op::SubI | Op::MulI | Op::DivI | Op::RemI => {
-                    let b = int(self.pop())?;
-                    let a = int(self.pop())?;
-                    let o = match op {
-                        Op::AddI => Arith::Add,
-                        Op::SubI => Arith::Sub,
-                        Op::MulI => Arith::Mul,
-                        Op::DivI => Arith::Div,
-                        _ => Arith::Rem,
+                Op::DivI(d, a, b) => {
+                    let (x, y) = ints!(a, b);
+                    reg!(d) = Value::Int(int_op(Arith::Div, x, y)?);
+                }
+                Op::RemI(d, a, b) => {
+                    let (x, y) = ints!(a, b);
+                    reg!(d) = Value::Int(int_op(Arith::Rem, x, y)?);
+                }
+                Op::AddIK(d, a, k) => {
+                    let Value::Int(x) = reg!(a) else {
+                        return Err("internal: expected an int".into());
                     };
-                    self.stack.push(Value::Int(int_op(o, a, b)?));
+                    reg!(d) = Value::Int(x.checked_add(k as i64).ok_or(OVERFLOW)?);
                 }
-                Op::AddF | Op::SubF | Op::MulF | Op::DivF => {
-                    let b = float(self.pop())?;
-                    let a = float(self.pop())?;
-                    let o = match op {
-                        Op::AddF => Arith::Add,
-                        Op::SubF => Arith::Sub,
-                        Op::MulF => Arith::Mul,
-                        _ => Arith::Div,
+                Op::ArithIK(o, d, a, k) => {
+                    let Value::Int(x) = reg!(a) else {
+                        return Err("internal: expected an int".into());
                     };
-                    self.stack.push(Value::Float(float_op(o, a, b)?));
+                    reg!(d) = Value::Int(int_op(o, x, k as i64)?);
                 }
-                Op::NegI => {
-                    let a = int(self.pop())?;
-                    self.stack
-                        .push(Value::Int(a.checked_neg().ok_or("integer overflow")?));
+                Op::ArithFK(o, d, a, k) => {
+                    let Value::Float(x) = reg!(a) else {
+                        return Err("internal: expected a float64".into());
+                    };
+                    reg!(d) = Value::Float(float_op(o, x, k)?);
                 }
-                Op::NegF => {
-                    let a = float(self.pop())?;
-                    self.stack.push(Value::Float(-a));
+                Op::AddF(d, a, b) => {
+                    let (x, y) = floats!(a, b);
+                    reg!(d) = Value::Float(finite(x + y)?);
                 }
-                Op::Arith(o) => {
-                    let b = self.pop();
-                    let a = self.pop();
-                    self.stack.push(arith(o, a, b)?);
+                Op::SubF(d, a, b) => {
+                    let (x, y) = floats!(a, b);
+                    reg!(d) = Value::Float(finite(x - y)?);
                 }
-                Op::Neg => {
-                    let v = match self.pop() {
-                        Value::Int(i) => Value::Int(i.checked_neg().ok_or("integer overflow")?),
+                Op::MulF(d, a, b) => {
+                    let (x, y) = floats!(a, b);
+                    reg!(d) = Value::Float(finite(x * y)?);
+                }
+                Op::DivF(d, a, b) => {
+                    let (x, y) = floats!(a, b);
+                    reg!(d) = Value::Float(finite(x / y)?);
+                }
+                Op::Arith(o, d, a, b) => {
+                    let x = get!(a);
+                    let y = get!(b);
+                    reg!(d) = arith(o, x, y)?;
+                }
+                Op::NegI(d, a) => {
+                    let Value::Int(x) = reg!(a) else {
+                        return Err("internal: expected an int".into());
+                    };
+                    reg!(d) = Value::Int(x.checked_neg().ok_or(OVERFLOW)?);
+                }
+                Op::NegF(d, a) => {
+                    let Value::Float(x) = reg!(a) else {
+                        return Err("internal: expected a float64".into());
+                    };
+                    reg!(d) = Value::Float(-x);
+                }
+                Op::Neg(d, a) => {
+                    let v = match get!(a) {
+                        Value::Int(i) => Value::Int(i.checked_neg().ok_or(OVERFLOW)?),
                         Value::Float(f) => Value::Float(-f),
                         Value::Vec(p) => Value::Vec(P3 {
                             x: -p.x,
@@ -370,31 +492,17 @@ impl<'p> Vm<'p> {
                         }),
                         other => return Err(format!("internal: negate {}", other.kind())),
                     };
-                    self.stack.push(v);
+                    reg!(d) = v;
                 }
-                Op::Eq | Op::Ne => {
-                    let b = self.pop();
-                    let a = self.pop();
-                    self.stack.push(Value::Bool((a == b) == (op == Op::Eq)));
+                Op::Not(d, a) => {
+                    let v = matches!(reg!(a), Value::Bool(false));
+                    reg!(d) = Value::Bool(v);
                 }
-                Op::Lt | Op::Le | Op::Gt | Op::Ge => {
-                    let b = self.pop();
-                    let a = self.pop();
-                    let ord = match (&a, &b) {
-                        (Value::Int(x), Value::Int(y)) => x.cmp(y),
-                        _ => compare(&a, &b)?,
-                    };
-                    let r = match op {
-                        Op::Lt => ord.is_lt(),
-                        Op::Le => ord.is_le(),
-                        Op::Gt => ord.is_gt(),
-                        _ => ord.is_ge(),
-                    };
-                    self.stack.push(Value::Bool(r));
-                }
-                Op::Not => {
-                    let v = matches!(self.pop(), Value::Bool(false));
-                    self.stack.push(Value::Bool(v));
+                Op::Compare(c, d, a, b) => {
+                    let r = holds(c, &reg!(a), &reg!(b))?;
+                    done!(a);
+                    done!(b);
+                    reg!(d) = Value::Bool(r);
                 }
                 Op::Jump(t) => {
                     // Every loop jumps backwards, so checking here bounds every endless run.
@@ -403,87 +511,131 @@ impl<'p> Vm<'p> {
                     }
                     pc = t as usize;
                 }
-                Op::JumpIfFalse(t) => {
-                    if matches!(self.pop(), Value::Bool(false)) {
+                Op::JumpIf(r, when, t) => {
+                    if matches!(reg!(r), Value::Bool(b) if b == when) {
                         pc = t as usize;
                     }
                 }
-                Op::JumpIfTrue(t) => {
-                    if matches!(self.pop(), Value::Bool(true)) {
+                Op::BrCmp(c, when, a, b, t) => {
+                    let r = holds(c, &reg!(a), &reg!(b))?;
+                    done!(a);
+                    done!(b);
+                    if r == when {
                         pc = t as usize;
                     }
                 }
-                Op::Call(f, argc) => {
+                Op::BrCmpI(c, a, b, t) => {
+                    let (x, y) = ints!(a, b);
+                    if !c.holds(x, y) {
+                        pc = t as usize;
+                    }
+                }
+                Op::BrCmpIK(c, a, k, t) => {
+                    let Value::Int(x) = reg!(a) else {
+                        return Err("internal: fused compare on a non-int".into());
+                    };
+                    if !c.holds(x, k as i64) {
+                        pc = t as usize;
+                    }
+                }
+                Op::BrTag(s, tag, t) => {
+                    if reg!(s).tag() != Some(tag) {
+                        pc = t as usize;
+                    }
+                }
+                Op::ForNext(a, i, x, t) => {
+                    let idx = match reg!(i) {
+                        Value::Int(n) => n as usize,
+                        _ => return Err("internal: loop index".into()),
+                    };
+                    let item = match &reg!(a) {
+                        Value::Array(items) => items.get(idx).cloned(),
+                        _ => return Err("internal: loop over a non-array".into()),
+                    };
+                    match item {
+                        Some(v) => {
+                            reg!(x) = v;
+                            reg!(i) = Value::Int(idx as i64 + 1);
+                        }
+                        None => pc = t as usize,
+                    }
+                }
+                Op::TryOr(d, s, t) => {
+                    let inner = match &reg!(s) {
+                        Value::Variant(v) if v.tag == 0 && (v.adt == OPTION || v.adt == RESULT) => {
+                            Some(v.fields[0].clone())
+                        }
+                        _ => None,
+                    };
+                    if let Some(v) = inner {
+                        done!(s);
+                        reg!(d) = v;
+                        pc = t as usize;
+                    }
+                }
+                Op::Call(f, d, a, n) => {
                     if steps > limit {
                         return Err(BUDGET.into());
                     }
                     self.frames[frame].pc = pc;
-                    self.enter(f, argc as usize, None)?;
-                    frame = self.frames.len() - 1;
-                    code = &program.funcs[f as usize].code;
-                    base = self.frames[frame].base;
-                    pc = 0;
+                    self.push_args(base + a as usize, n as usize);
+                    self.enter(f, n as usize, d, None)?;
+                    enter_frame!();
                 }
-                Op::CallValue(argc) => {
+                Op::CallValue(d, c, a, n) => {
                     if steps > limit {
                         return Err(BUDGET.into());
                     }
                     self.frames[frame].pc = pc;
-                    let Value::Func(closure) = self.pop() else {
+                    let Value::Func(closure) = get!(c) else {
                         return Err("internal: calling a non-function".into());
                     };
-                    self.enter(closure.func, argc as usize, Some(&closure.captures))?;
-                    frame = self.frames.len() - 1;
-                    code = &program.funcs[closure.func as usize].code;
-                    base = self.frames[frame].base;
-                    pc = 0;
+                    self.push_args(base + a as usize, n as usize);
+                    self.enter(closure.func, n as usize, d, Some(&closure.captures))?;
+                    enter_frame!();
                 }
-                Op::Return => {
-                    let v = self.pop();
+                Op::Return(r) => {
+                    let v = std::mem::take(&mut reg!(r));
+                    let callee = self.frames.pop().expect("a frame");
                     self.stack.truncate(base);
-                    self.frames.pop();
                     if self.frames.is_empty() {
                         return Ok(v);
                     }
-                    self.stack.push(v);
-                    frame = self.frames.len() - 1;
-                    let f = &self.frames[frame];
-                    code = &program.funcs[f.func as usize].code;
-                    base = f.base;
-                    pc = f.pc;
+                    enter_frame!();
+                    reg!(callee.ret) = v;
                 }
-                Op::Closure(f, n) => {
-                    let captures = self.drain(n as usize);
-                    self.stack
-                        .push(Value::Func(Rc::new(Closure { func: f, captures })));
+                Op::Closure(f, d, a, n) => {
+                    let captures = self.take_range(base + a as usize, n as usize);
+                    reg!(d) = Value::Func(Rc::new(Closure { func: f, captures }));
                 }
-                Op::Builtin(b, argc) => {
-                    let at = self.stack.len() - argc as usize;
-                    let v = builtins::call(program, b, &self.stack[at..], env)?;
-                    self.stack.truncate(at);
-                    self.stack.push(v);
+                Op::Builtin(b, d, a, n) => {
+                    let at = base + a as usize;
+                    let v = builtins::call(program, b, &self.stack[at..at + n as usize], env)?;
+                    clear!(a, n);
+                    reg!(d) = v;
                 }
-                Op::Method(m, argc) => {
-                    let at = self.stack.len() - argc as usize;
-                    let recv = std::mem::take(&mut self.stack[at - 1]);
-                    let v = builtins::method(m, recv, &self.stack[at..])?;
-                    self.stack.truncate(at - 1);
-                    self.stack.push(v);
+                Op::Method(m, d, s, a, n) => {
+                    let recv = get!(s);
+                    let at = base + a as usize;
+                    let v = builtins::method(m, recv, &self.stack[at..at + n as usize])?;
+                    clear!(a, n);
+                    reg!(d) = v;
                 }
-                Op::MethodMut(m, argc) => {
-                    let at = self.stack.len() - argc as usize;
-                    let recv = std::mem::take(&mut self.stack[at - 1]);
-                    let (recv, v) = builtins::method_mut(m, recv, &self.stack[at..])?;
-                    self.stack.truncate(at - 1);
-                    self.stack.push(recv);
-                    self.stack.push(v);
+                Op::MethodMut(m, d, s, a, n) => {
+                    let recv = std::mem::take(&mut reg!(s));
+                    let at = base + a as usize;
+                    let (recv, v) =
+                        builtins::method_mut(m, recv, &self.stack[at..at + n as usize])?;
+                    reg!(s) = recv;
+                    clear!(a, n);
+                    reg!(d) = v;
                 }
-                Op::Array(n) => {
-                    let items = self.drain(n as usize);
-                    self.stack.push(Value::Array(Rc::new(items)));
+                Op::Array(d, a, n) => {
+                    let items = self.take_range(base + a as usize, n as usize);
+                    reg!(d) = Value::Array(Rc::new(items));
                 }
-                Op::Map(n) => {
-                    let items = self.drain(2 * n as usize);
+                Op::Map(d, a, n) => {
+                    let items = self.take_range(base + a as usize, 2 * n as usize);
                     let mut m = crate::value::ValueMap::with_capacity(n as usize);
                     let mut it = items.into_iter();
                     while let (Some(k), Some(v)) = (it.next(), it.next()) {
@@ -491,126 +643,98 @@ impl<'p> Vm<'p> {
                             return Err("a map literal lists the same key twice".into());
                         }
                     }
-                    self.stack.push(Value::Map(Rc::new(m)));
+                    reg!(d) = Value::Map(Rc::new(m));
                 }
-                Op::Record(adt, n) => {
-                    let fields = self.drain(n as usize);
-                    self.stack
-                        .push(Value::Record(Rc::new(Record { adt, fields })));
+                Op::Record(adt, d, a, n) => {
+                    let fields = self.take_range(base + a as usize, n as usize);
+                    reg!(d) = Value::Record(Rc::new(Record { adt, fields }));
                 }
-                Op::Variant(adt, tag, n) => {
-                    let fields = self.drain(n as usize);
-                    self.stack
-                        .push(Value::Variant(Rc::new(Variant { adt, tag, fields })));
+                Op::Variant(adt, tag, d, a, n) => {
+                    let fields = self.take_range(base + a as usize, n as usize);
+                    reg!(d) = Value::Variant(Rc::new(Variant { adt, tag, fields }));
                 }
-                Op::Tuple(n) => {
-                    let items = self.drain(n as usize);
-                    self.stack.push(Value::Tuple(Rc::new(items)));
+                Op::Tuple(d, a, n) => {
+                    let items = self.take_range(base + a as usize, n as usize);
+                    reg!(d) = Value::Tuple(Rc::new(items));
                 }
-                Op::P3(vec) => {
-                    let z = float(self.pop())?;
-                    let y = float(self.pop())?;
-                    let x = float(self.pop())?;
-                    let p = P3 { x, y, z };
-                    self.stack
-                        .push(if vec { Value::Vec(p) } else { Value::Point(p) });
-                }
-                Op::Field(i) => {
-                    let v = match self.pop() {
-                        Value::Record(r) => match Rc::try_unwrap(r) {
-                            Ok(mut r) => std::mem::take(&mut r.fields[i as usize]),
-                            Err(r) => r.fields[i as usize].clone(),
-                        },
-                        Value::Point(p) | Value::Vec(p) => Value::Float(component(&p, i)),
-                        other => return Err(format!("internal: field of {}", other.kind())),
+                Op::P3(vec, d, x, y, z) => {
+                    let (Value::Float(x), Value::Float(y), Value::Float(z)) =
+                        (&reg!(x), &reg!(y), &reg!(z))
+                    else {
+                        return Err("internal: expected floats".into());
                     };
-                    self.stack.push(v);
+                    let p = P3 {
+                        x: *x,
+                        y: *y,
+                        z: *z,
+                    };
+                    reg!(d) = if vec { Value::Vec(p) } else { Value::Point(p) };
                 }
-                Op::SetField(i) => {
-                    let v = self.pop();
-                    match self.stack.last_mut() {
-                        Some(Value::Record(r)) => Rc::make_mut(r).fields[i as usize] = v,
-                        Some(Value::Point(p)) | Some(Value::Vec(p)) => {
-                            set_component(p, i, float(v)?)
+                Op::Field(d, s, i) => {
+                    let v = if (s as usize) < tmp0 {
+                        match &reg!(s) {
+                            Value::Record(r) => r.fields[i as usize].clone(),
+                            Value::Point(p) | Value::Vec(p) => Value::Float(component(p, i)),
+                            other => return Err(format!("internal: field of {}", other.kind())),
                         }
-                        _ => return Err("internal: with on a non-record".into()),
-                    }
+                    } else {
+                        match std::mem::take(&mut reg!(s)) {
+                            Value::Record(r) => match Rc::try_unwrap(r) {
+                                Ok(mut r) => std::mem::take(&mut r.fields[i as usize]),
+                                Err(r) => r.fields[i as usize].clone(),
+                            },
+                            Value::Point(p) | Value::Vec(p) => Value::Float(component(&p, i)),
+                            other => return Err(format!("internal: field of {}", other.kind())),
+                        }
+                    };
+                    reg!(d) = v;
                 }
-                Op::VariantField(i) | Op::TupleField(i) => {
-                    let v = match self.pop() {
+                Op::VField(d, s, i) => {
+                    let v = match &reg!(s) {
                         Value::Variant(var) => var.fields[i as usize].clone(),
                         Value::Tuple(t) => t[i as usize].clone(),
                         other => return Err(format!("internal: payload of {}", other.kind())),
                     };
-                    self.stack.push(v);
+                    done!(s);
+                    reg!(d) = v;
                 }
-                Op::BuiltinField(f) => {
-                    let v = builtin_field(&self.pop(), f)?;
-                    self.stack.push(v);
+                Op::BField(d, s, f) => {
+                    let v = builtin_field(&reg!(s), f)?;
+                    done!(s);
+                    reg!(d) = v;
                 }
-                Op::LoadBField(s, f) => {
-                    let v = builtin_field(&self.stack[base + s as usize], f)?;
-                    self.stack.push(v);
-                }
-                Op::LoadField(s, i) => {
-                    let v = match &self.stack[base + s as usize] {
-                        Value::Record(r) => r.fields[i as usize].clone(),
-                        Value::Point(p) | Value::Vec(p) => Value::Float(component(p, i)),
-                        other => return Err(format!("internal: field of {}", other.kind())),
-                    };
-                    self.stack.push(v);
-                }
-                Op::LoadVariantField(s, i) => {
-                    let v = match &self.stack[base + s as usize] {
-                        Value::Variant(var) => var.fields[i as usize].clone(),
-                        Value::Tuple(t) => t[i as usize].clone(),
-                        other => return Err(format!("internal: payload of {}", other.kind())),
-                    };
-                    self.stack.push(v);
-                }
-                Op::BrTagL(s, tag, t) => {
-                    if self.stack[base + s as usize].tag() != Some(tag) {
-                        pc = t as usize;
-                    }
-                }
-                Op::Index => {
-                    let key = self.pop();
-                    let v = match (self.pop(), key) {
-                        (Value::Array(a), Value::Int(i)) => a[index_of(a.len(), i)?].clone(),
+                Op::Index(d, c, k) => {
+                    let v = match (&reg!(c), &reg!(k)) {
+                        (Value::Array(a), Value::Int(i)) => a[index_of(a.len(), *i)?].clone(),
                         (Value::Map(m), k) => m
-                            .get(&k)
+                            .get(k)
                             .cloned()
                             .ok_or("the map has no such key; use get() to check")?,
                         (c, _) => return Err(format!("internal: index {}", c.kind())),
                     };
-                    self.stack.push(v);
+                    done!(c);
+                    done!(k);
+                    reg!(d) = v;
                 }
-                Op::TakeField(i) => {
-                    let child = match self.stack.last_mut() {
-                        Some(Value::Record(r)) => {
-                            std::mem::take(&mut Rc::make_mut(r).fields[i as usize])
-                        }
-                        Some(Value::Point(p)) | Some(Value::Vec(p)) => {
-                            Value::Float(component(p, i))
-                        }
-                        _ => return Err("internal: take field".into()),
-                    };
-                    self.stack.push(child);
-                }
-                Op::PutField(i) => {
-                    let child = self.pop();
-                    match self.stack.last_mut() {
-                        Some(Value::Record(r)) => Rc::make_mut(r).fields[i as usize] = child,
-                        Some(Value::Point(p)) | Some(Value::Vec(p)) => {
-                            set_component(p, i, float(child)?)
-                        }
+                Op::PutField(c, i, v) => {
+                    let child = get!(v);
+                    match &mut reg!(c) {
+                        Value::Record(r) => Rc::make_mut(r).fields[i as usize] = child,
+                        Value::Point(p) | Value::Vec(p) => set_component(p, i, float(child)?),
                         _ => return Err("internal: put field".into()),
                     }
                 }
-                Op::TakeIndex => {
-                    let n = self.stack.len();
-                    let key = self.stack[n - 1].clone();
-                    let child = match (&mut self.stack[n - 2], key) {
+                Op::TakeField(d, c, i) => {
+                    let child = match &mut reg!(c) {
+                        Value::Record(r) => std::mem::take(&mut Rc::make_mut(r).fields[i as usize]),
+                        Value::Point(p) | Value::Vec(p) => Value::Float(component(p, i)),
+                        _ => return Err("internal: take field".into()),
+                    };
+                    reg!(d) = child;
+                }
+                Op::TakeIndex(d, c, k) => {
+                    let key = reg!(k).clone();
+                    let child = match (&mut reg!(c), key) {
                         (Value::Array(a), Value::Int(i)) => {
                             let at = index_of(a.len(), i)?;
                             std::mem::take(&mut Rc::make_mut(a)[at])
@@ -621,94 +745,46 @@ impl<'p> Vm<'p> {
                         }
                         _ => return Err("internal: take index".into()),
                     };
-                    self.stack.push(child);
+                    reg!(d) = child;
                 }
-                Op::PutIndex => {
-                    let child = self.pop();
-                    let key = self.pop();
-                    match (self.stack.last_mut(), key) {
-                        (Some(Value::Array(a)), Value::Int(i)) => {
+                Op::PutIndex(c, k, v) => {
+                    let child = get!(v);
+                    let key = reg!(k).clone();
+                    match (&mut reg!(c), key) {
+                        (Value::Array(a), Value::Int(i)) => {
                             let at = index_of(a.len(), i)?;
                             Rc::make_mut(a)[at] = child;
                         }
-                        (Some(Value::Map(m)), k) => {
+                        (Value::Map(m), k) => {
                             Rc::make_mut(m).insert(k, child);
                         }
                         _ => return Err("internal: put index".into()),
                     }
                 }
-                Op::MapKeyAt | Op::MapValueAt => {
-                    let i = int(self.pop())?;
-                    let Value::Map(m) = self.pop() else {
+                Op::MapAt(value, d, m, i) => {
+                    let Value::Int(i) = reg!(i) else {
                         return Err("internal: map iteration".into());
                     };
-                    let (k, v) = m
-                        .get_index(i as usize)
-                        .ok_or("internal: map iteration index")?;
-                    self.stack.push(if op == Op::MapKeyAt {
-                        k.clone()
-                    } else {
-                        v.clone()
-                    });
-                }
-                Op::BrCmpLL(c, a, b, t) => match (
-                    &self.stack[base + a as usize],
-                    &self.stack[base + b as usize],
-                ) {
-                    (Value::Int(x), Value::Int(y)) => {
-                        if !c.holds(*x, *y) {
-                            pc = t as usize;
+                    let v = match &reg!(m) {
+                        Value::Map(m) => {
+                            let (k, v) = m
+                                .get_index(i as usize)
+                                .ok_or("internal: map iteration index")?;
+                            if value {
+                                v.clone()
+                            } else {
+                                k.clone()
+                            }
                         }
-                    }
-                    _ => return Err("internal: fused compare on a non-int".into()),
-                },
-                Op::BrCmpLI(c, a, v, t) => match &self.stack[base + a as usize] {
-                    Value::Int(x) => {
-                        if !c.holds(*x, v as i64) {
-                            pc = t as usize;
-                        }
-                    }
-                    _ => return Err("internal: fused compare on a non-int".into()),
-                },
-                Op::AddLocalI(s, v) => match &mut self.stack[base + s as usize] {
-                    Value::Int(x) => *x = x.checked_add(v as i64).ok_or("integer overflow")?,
-                    _ => return Err("internal: add to a non-int".into()),
-                },
-                Op::ForNext(a, i, x, t) => {
-                    let idx = match &self.stack[base + i as usize] {
-                        Value::Int(n) => *n as usize,
-                        _ => return Err("internal: loop index".into()),
+                        _ => return Err("internal: map iteration".into()),
                     };
-                    let item = match &self.stack[base + a as usize] {
-                        Value::Array(items) => items.get(idx).cloned(),
-                        _ => return Err("internal: loop over a non-array".into()),
-                    };
-                    match item {
-                        Some(v) => {
-                            self.stack[base + x as usize] = v;
-                            self.stack[base + i as usize] = Value::Int(idx as i64 + 1);
-                        }
-                        None => pc = t as usize,
-                    }
+                    reg!(d) = v;
                 }
-                Op::AppendLocal(s) => {
-                    let v = self.pop();
-                    match &mut self.stack[base + s as usize] {
-                        Value::Array(items) => Rc::make_mut(items).push(v),
+                Op::Append(s, v) => {
+                    let x = get!(v);
+                    match &mut reg!(s) {
+                        Value::Array(items) => Rc::make_mut(items).push(x),
                         _ => return Err("internal: append to a non-array".into()),
-                    }
-                }
-                Op::TryOr(t) => {
-                    let n = self.stack.len();
-                    let unwrapped = match &self.stack[n - 1] {
-                        Value::Variant(v) if v.tag == 0 && (v.adt == OPTION || v.adt == RESULT) => {
-                            Some(v.fields[0].clone())
-                        }
-                        _ => None,
-                    };
-                    if let Some(inner) = unwrapped {
-                        self.stack[n - 1] = inner;
-                        pc = t as usize;
                     }
                 }
             }

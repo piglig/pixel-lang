@@ -1,4 +1,4 @@
-//! Bytecode: a stack machine. Locals live in the frame's slots on the value stack.
+//! Bytecode: a register machine. Each call gets a frame of registers on the value stack.
 
 use pxl::span::{SourceMap, Span};
 
@@ -129,97 +129,101 @@ pub enum BField {
     Z,
 }
 
+/// A register: a slot in the running function's frame. Locals come first, then
+/// temporaries; reading a temporary as an operand moves it out, so values stay unshared.
+pub type Reg = u16;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Op {
-    Unit,
-    Bool(bool),
-    Int(i64),
-    Float(f64),
-    Const(u32),
-    Load(u16),
-    Store(u16),
-    /// Moves a local onto the stack, leaving unit behind, so the value stays unshared.
-    Take(u16),
-    Pop,
-    Swap,
-    AddI,
-    SubI,
-    MulI,
-    DivI,
-    RemI,
-    NegI,
-    AddF,
-    SubF,
-    MulF,
-    DivF,
-    NegF,
+    Unit(Reg),
+    Bool(Reg, bool),
+    Int(Reg, i64),
+    Float(Reg, f64),
+    Const(Reg, u32),
+    /// `dst = src`: copies a local, moves a temporary.
+    Move(Reg, Reg),
+    /// Moves a local out, leaving unit behind (see `x = x.f(..)`).
+    Take(Reg, Reg),
+    AddI(Reg, Reg, Reg),
+    SubI(Reg, Reg, Reg),
+    MulI(Reg, Reg, Reg),
+    DivI(Reg, Reg, Reg),
+    RemI(Reg, Reg, Reg),
+    /// `dst = a + constant` for ints, with overflow checking.
+    AddIK(Reg, Reg, i32),
+    /// `dst = a <op> constant` for ints.
+    ArithIK(Arith, Reg, Reg, i32),
+    /// `dst = a <op> constant` for floats.
+    ArithFK(Arith, Reg, Reg, f64),
+    AddF(Reg, Reg, Reg),
+    SubF(Reg, Reg, Reg),
+    MulF(Reg, Reg, Reg),
+    DivF(Reg, Reg, Reg),
     /// Dispatches on the operand types: generic code, strings, points and vectors.
-    Arith(Arith),
-    Neg,
-    Eq,
-    Ne,
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    Not,
+    Arith(Arith, Reg, Reg, Reg),
+    NegI(Reg, Reg),
+    NegF(Reg, Reg),
+    Neg(Reg, Reg),
+    Not(Reg, Reg),
+    /// `dst = a <cmp> b` as a bool.
+    Compare(Cmp, Reg, Reg, Reg),
     Jump(u32),
-    JumpIfFalse(u32),
-    JumpIfTrue(u32),
-    Call(u32, u8),
-    /// Callee is on top of the stack, above its arguments.
-    CallValue(u8),
-    Return,
-    Closure(u32, u16),
-    Builtin(Builtin, u8),
-    /// Receiver below its arguments; leaves the result.
-    Method(Method, u8),
-    /// Receiver below its arguments; leaves the updated receiver and then the result.
-    MethodMut(Method, u8),
-    Array(u32),
-    Map(u32),
-    Record(AdtRef, u16),
-    Variant(AdtRef, u32, u16),
-    Tuple(u16),
-    /// Three floats to a Point3 (false) or Vec3 (true).
-    P3(bool),
-    Field(u16),
-    /// `[record, value] -> record with field i replaced`.
-    SetField(u16),
-    VariantField(u16),
-    TupleField(u16),
-    BuiltinField(BField),
-    Index,
-    /// `[container] -> [container, child]`, leaving unit in the container's slot.
-    TakeField(u16),
-    /// `[container, child] -> [container]`.
-    PutField(u16),
-    /// `[container, key] -> [container, key, child]`.
-    TakeIndex,
-    /// `[container, key, child] -> [container]`; inserts into maps.
-    PutIndex,
-    MapKeyAt,
-    MapValueAt,
-    /// Unwraps Some/Ok and jumps; leaves None/Err for the following Return.
-    TryOr(u32),
-    /// Fused int compare of two locals; jumps when the comparison is false.
-    BrCmpLL(Cmp, u16, u16, u32),
-    /// Fused int compare of a local with a constant; jumps when the comparison is false.
-    BrCmpLI(Cmp, u16, i32, u32),
-    /// `local += constant` for ints, with overflow checking.
-    AddLocalI(u16, i32),
+    /// Jumps when the bool in the register equals the flag.
+    JumpIf(Reg, bool, u32),
+    /// Jumps when `a <cmp> b` comes out as the flag.
+    BrCmp(Cmp, bool, Reg, Reg, u32),
+    /// Int compare; jumps when the comparison is false.
+    BrCmpI(Cmp, Reg, Reg, u32),
+    /// Int compare with a constant; jumps when the comparison is false.
+    BrCmpIK(Cmp, Reg, i32, u32),
+    /// Jumps unless the value has variant tag `tag`.
+    BrTag(Reg, u32, u32),
     /// Array loop step `(array, index, item, exit)`: exits at the end, else loads the item and advances.
-    ForNext(u16, u16, u16, u32),
-    /// Pops a value and appends it to the array in a local.
-    AppendLocal(u16),
-    /// Field `i` of the record (or Point3/Vec3) in a local, without copying the record.
-    LoadField(u16, u16),
-    /// Payload field `i` of the variant (or tuple) in a local.
-    LoadVariantField(u16, u16),
-    /// A built-in field of the entity, link, id or point in a local.
-    LoadBField(u16, BField),
-    /// Jumps unless the value in a local has variant tag `tag` (fused `match` arm test).
-    BrTagL(u16, u32, u32),
+    ForNext(Reg, Reg, Reg, u32),
+    /// `(dst, value, ok)`: unwraps Some/Ok into dst and jumps; falls through on None/Err.
+    TryOr(Reg, Reg, u32),
+    /// `(func, dst, first argument, count)`.
+    Call(u32, Reg, Reg, u8),
+    /// `(dst, callee, first argument, count)`.
+    CallValue(Reg, Reg, Reg, u8),
+    Return(Reg),
+    /// `(func, dst, first capture, count)`.
+    Closure(u32, Reg, Reg, u16),
+    /// `(builtin, dst, first argument, count)`.
+    Builtin(Builtin, Reg, Reg, u8),
+    /// `(method, dst, receiver, first argument, count)`.
+    Method(Method, Reg, Reg, Reg, u8),
+    /// Like Method, but updates the receiver register in place.
+    MethodMut(Method, Reg, Reg, Reg, u8),
+    /// `(dst, first item, count)`.
+    Array(Reg, Reg, u16),
+    /// `(dst, first key, entries)`: keys and values alternate.
+    Map(Reg, Reg, u16),
+    Record(AdtRef, Reg, Reg, u16),
+    /// `(adt, tag, dst, first field, count)`.
+    Variant(AdtRef, u32, Reg, Reg, u16),
+    Tuple(Reg, Reg, u16),
+    /// Three floats to a Point3 (false) or Vec3 (true): `(vec, dst, x, y, z)`.
+    P3(bool, Reg, Reg, Reg, Reg),
+    /// `(dst, record or point, field)`.
+    Field(Reg, Reg, u16),
+    /// `(dst, variant or tuple, field)`.
+    VField(Reg, Reg, u16),
+    BField(Reg, Reg, BField),
+    /// `(dst, container, key)`.
+    Index(Reg, Reg, Reg),
+    /// `(container, field, value)`: writes the field in place.
+    PutField(Reg, u16, Reg),
+    /// `(dst, container, field)`: moves a field out, leaving unit.
+    TakeField(Reg, Reg, u16),
+    /// `(dst, container, key)`: moves an element out, leaving unit.
+    TakeIndex(Reg, Reg, Reg),
+    /// `(container, key, value)`; inserts into maps.
+    PutIndex(Reg, Reg, Reg),
+    /// `(value?, dst, map, index)`: the key, or with the flag the value, at a position.
+    MapAt(bool, Reg, Reg, Reg),
+    /// `(array, value)`: appends to the array in a register.
+    Append(Reg, Reg),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,6 +237,18 @@ pub enum Cmp {
 }
 
 impl Cmp {
+    /// The comparison that holds exactly when this one fails, for totally ordered values.
+    pub fn negate(self) -> Cmp {
+        match self {
+            Cmp::Eq => Cmp::Ne,
+            Cmp::Ne => Cmp::Eq,
+            Cmp::Lt => Cmp::Ge,
+            Cmp::Le => Cmp::Gt,
+            Cmp::Gt => Cmp::Le,
+            Cmp::Ge => Cmp::Lt,
+        }
+    }
+
     pub fn holds(self, a: i64, b: i64) -> bool {
         match self {
             Cmp::Eq => a == b,
@@ -249,7 +265,10 @@ impl Cmp {
 pub struct Function {
     pub name: String,
     pub params: u16,
+    /// Registers below this are locals; the rest are temporaries.
     pub locals: u16,
+    /// Locals and temporaries: the frame size.
+    pub regs: u16,
     /// Slots that receive a closure's captured values, in capture order.
     pub captures: Vec<u16>,
     pub code: Vec<Op>,

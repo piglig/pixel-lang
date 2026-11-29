@@ -618,12 +618,12 @@ fn Sum() -> int {\n    var i = 0\n    var total = 0\n    while i < Count {\n    
         .unwrap();
     let fused = |op: fn(&pxvm::program::Op) -> bool| sum.code.iter().any(op);
     assert!(
-        fused(|o| matches!(o, pxvm::program::Op::BrCmpLI(..))),
+        fused(|o| matches!(o, pxvm::program::Op::BrCmpIK(..))),
         "{:?}",
         sum.code
     );
     assert!(
-        fused(|o| matches!(o, pxvm::program::Op::AddLocalI(_, 2))),
+        fused(|o| matches!(o, pxvm::program::Op::AddIK(a, b, 2) if a == b)),
         "{:?}",
         sum.code
     );
@@ -671,4 +671,33 @@ fn threaded_jumps_still_hit_the_budget() {
     let mut w = World::new(program, "main.pxl", "T", 1, BTreeMap::new()).unwrap();
     w.budget = 1_000_000;
     assert!(w.step_idle().unwrap_err().message.contains("budget"));
+}
+
+#[test]
+fn conditions_branch_without_building_bools() {
+    let decls = "record P { x: int, f: float64, v: Vec3 }\nconst Lim = 2.5\n\
+fn Check(a: int, b: int, f: float64) -> string {\n    var out = \"\"\n    if a < b && !(f > Lim) { out = out + \"A\" } else { out = out + \"a\" }\n    if a == b || f <= -Lim { out = out + \"B\" } else { out = out + \"b\" }\n    if !(a > 0 && b > 0) || f == 0.0 { out = out + \"C\" } else { out = out + \"c\" }\n    if \"x\" < \"y\" && a != b { out = out + \"D\" }\n    var n = 0\n    while n < 3 && !(n == a) { n += 1 }\n    return out + string(n)\n}\n\
+fn Run() -> string {\n    var p = P{x: 1, f: 0.5, v: Vec3{x: 1.0, y: 2.0, z: 3.0}}\n    let q = p\n    p.x += 4\n    p.f *= -Lim\n    p.v.y = 9.0\n    p.v.x += 1.0\n    var r = Rng(3)\n    var g = r\n    let a = r.int(0, 10)\n    let b = g.int(0, 10)\n    let c = r.int(0, r.int(1, 10))\n    var out = Check(1, 2, 1.0) + Check(2, 2, -3.0) + Check(-1, 3, 0.0) + Check(5, 1, 9.0)\n    return out + \" \" + string(q.x) + string(p.x) + \" \" + string(p.f) + \" \" + string(p.v.x) + \",\" + string(p.v.y) + \" \" + string(a == b) + string(c) + string(q.v.y)\n}";
+    assert_eq!(
+        run(decls, "string", "Run()"),
+        "\"AbcD1aBc2AbCD3abcD3 15 -1.25 2.0,9.0 true32.0\""
+    );
+}
+
+#[test]
+fn instructions_stay_small() {
+    assert!(std::mem::size_of::<pxvm::program::Op>() <= 16);
+}
+
+#[test]
+fn registers_keep_evaluation_order() {
+    let decls = "record P { x: int, tag: string }\n\
+fn Id(b: bool) -> bool = b\n\
+fn Half(n: int) -> Option[int] = match n % 2 { 0 => .Some(n / 2), _ => .None }\n\
+fn Quarter(n: int) -> Option[int] {\n    let h = Half(n)?\n    return Half(h)\n}\n\
+fn Run() -> string {\n    var ok = false\n    ok = Id(true) && ok\n    var any = true\n    any = Id(false) || any\n    var q = P{x: 1, tag: \"q\"}\n    let p = P{x: 5, tag: \"p\"}\n    q = p with {x: q.x + 10}\n    var grid = [[1, 2], [3, 4]]\n    grid[1][0] += 30\n    grid[0] = [9]\n    var m = map[string, int]{\"a\": 1}\n    m[\"a\"] += 1\n    m[\"b\"] = 7\n    var n = 3\n    let add = fn(k: int) = k + n\n    n = 100\n    var s = 0\n    for i, x in [10, 20] { s += i * x }\n    for k, v in m { s += v }\n    let quarter = match Quarter(12) { .Some(v) => v, .None => -1 }\n    let odd = match Quarter(6) { .Some(v) => v, .None => -1 }\n    return string(ok) + string(any) + \" \" + string(q.x) + q.tag + \" \" + string(grid[1][0]) + string(len(grid[0])) + \" \" + string(m[\"a\"]) + string(m[\"b\"]) + \" \" + string(add(1)) + \" \" + string(s) + \" \" + string(quarter) + string(odd)\n}";
+    assert_eq!(
+        run(decls, "string", "Run()"),
+        "\"falsetrue 11p 331 27 4 29 3-1\""
+    );
 }

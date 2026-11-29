@@ -1,4 +1,4 @@
-//! Lowers a checked program to bytecode. Assumes the checker accepted it.
+//! Lowers a checked program to register bytecode. Assumes the checker accepted it.
 //!
 //! Generic code is compiled once: values carry their runtime kind, so operations on
 //! type parameters dispatch at run time while concrete int and float code gets
@@ -43,6 +43,9 @@ fn rt_adt(id: AdtId) -> AdtRef {
     id + 2
 }
 
+/// Marks a provisional temporary register; `finish` moves temporaries after the locals.
+const TEMP: Reg = 0x8000;
+
 struct Loop {
     breaks: Vec<usize>,
     continues: Vec<usize>,
@@ -53,11 +56,14 @@ struct Builder {
     module: ModId,
     code: Vec<Op>,
     spans: Vec<Span>,
-    scopes: Vec<HashMap<String, u16>>,
+    scopes: Vec<HashMap<String, Reg>>,
     locals: u32,
+    /// Temporaries in use, and the most ever in use at once.
+    temps: u32,
+    max_temps: u32,
     params: u16,
     /// (name, slot here, slot in the enclosing function)
-    captures: Vec<(String, u16, u16)>,
+    captures: Vec<(String, Reg, Reg)>,
     loops: Vec<Loop>,
     /// A local whose next read may move the value out (see `x = x.f(..)`).
     take: Option<String>,
@@ -72,6 +78,8 @@ impl Builder {
             spans: vec![],
             scopes: vec![HashMap::new()],
             locals: 0,
+            temps: 0,
+            max_temps: 0,
             params: 0,
             captures: vec![],
             loops: vec![],
@@ -90,6 +98,12 @@ enum CPath {
     Fn(FnId),
     Const(ConstId),
     Variant(AdtRef, u32),
+}
+
+#[derive(Clone, Copy)]
+enum Imm {
+    I(i32),
+    F(f64),
 }
 
 enum Step<'e> {
@@ -229,7 +243,7 @@ impl<'a> Compiler<'a> {
         self.funcs.len() as u32 - 1
     }
 
-    // ---- builders ----
+    // ---- builders and registers ----
 
     fn cur(&mut self) -> &mut Builder {
         self.b.last_mut().expect("inside a function")
@@ -247,37 +261,61 @@ impl<'a> Compiler<'a> {
     }
 
     fn patch(&mut self, at: usize, target: u32) {
-        let op = &mut self.cur().code[at];
-        *op = match *op {
-            Op::Jump(_) => Op::Jump(target),
-            Op::JumpIfFalse(_) => Op::JumpIfFalse(target),
-            Op::JumpIfTrue(_) => Op::JumpIfTrue(target),
-            Op::TryOr(_) => Op::TryOr(target),
-            Op::BrCmpLL(c, a, b, _) => Op::BrCmpLL(c, a, b, target),
-            Op::BrCmpLI(c, a, v, _) => Op::BrCmpLI(c, a, v, target),
-            Op::ForNext(a, i, x, _) => Op::ForNext(a, i, x, target),
-            Op::BrTagL(s, tag, _) => Op::BrTagL(s, tag, target),
-            other => other,
-        };
+        let code = &mut self.cur().code;
+        code[at] = with_target(code[at], target);
     }
 
-    fn new_slot(&mut self) -> CResult<u16> {
+    fn patch_all(&mut self, jumps: Vec<usize>, target: u32) {
+        for j in jumps {
+            self.patch(j, target);
+        }
+    }
+
+    fn new_local(&mut self) -> CResult<Reg> {
         let b = self.cur();
-        if b.locals >= u16::MAX as u32 {
+        if b.locals >= TEMP as u32 - 1 {
             return Err(format!("{} uses too many local variables", b.name));
         }
         b.locals += 1;
-        Ok((b.locals - 1) as u16)
+        Ok((b.locals - 1) as Reg)
     }
 
-    fn declare(&mut self, name: &str) -> CResult<u16> {
-        let slot = self.new_slot()?;
+    fn bind(&mut self, name: &str, r: Reg) {
         self.cur()
             .scopes
             .last_mut()
             .unwrap()
-            .insert(name.to_string(), slot);
-        Ok(slot)
+            .insert(name.to_string(), r);
+    }
+
+    fn declare(&mut self, name: &str) -> CResult<Reg> {
+        let r = self.new_local()?;
+        self.bind(name, r);
+        Ok(r)
+    }
+
+    /// `n` consecutive temporaries; returns the first.
+    fn temps(&mut self, n: usize) -> CResult<Reg> {
+        let b = self.cur();
+        let first = b.temps;
+        if first as usize + n >= TEMP as usize - 1 {
+            return Err(format!("{} needs too many temporaries", b.name));
+        }
+        b.temps += n as u32;
+        b.max_temps = b.max_temps.max(b.temps);
+        Ok(TEMP | first as Reg)
+    }
+
+    fn temp(&mut self) -> CResult<Reg> {
+        self.temps(1)
+    }
+
+    fn mark(&mut self) -> u32 {
+        self.cur().temps
+    }
+
+    fn release(&mut self, mark: u32) {
+        self.cur().temps = mark;
     }
 
     fn push_scope(&mut self) {
@@ -294,8 +332,8 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    /// Slot of a local in the current function, capturing it from enclosing functions if needed.
-    fn local(&mut self, name: &str) -> CResult<Option<u16>> {
+    /// Register of a local in the current function, capturing it from enclosing functions if needed.
+    fn local(&mut self, name: &str) -> CResult<Option<Reg>> {
         let find = |b: &Builder| b.scopes.iter().rev().find_map(|s| s.get(name).copied());
         let Some(level) = (0..self.b.len())
             .rev()
@@ -308,8 +346,11 @@ impl<'a> Compiler<'a> {
             let outer = slot;
             slot = {
                 let b = &mut self.b[k];
+                if b.locals >= TEMP as u32 - 1 {
+                    return Err(format!("{} uses too many local variables", b.name));
+                }
                 b.locals += 1;
-                let s = (b.locals - 1) as u16;
+                let s = (b.locals - 1) as Reg;
                 b.captures.push((name.to_string(), s, outer));
                 b.scopes[0].insert(name.to_string(), s);
                 s
@@ -318,18 +359,36 @@ impl<'a> Compiler<'a> {
         Ok(Some(slot))
     }
 
-    fn finish(&mut self, index: u32) {
+    fn finish(&mut self, index: u32) -> CResult<()> {
         let mut b = self.b.pop().expect("builder");
+        let locals = b.locals;
+        let regs = locals + b.max_temps;
+        if regs > Reg::MAX as u32 {
+            return Err(format!("{} needs too many registers", b.name));
+        }
+        // Temporaries go after the locals.
+        let fix = |r: Reg| {
+            if r & TEMP != 0 {
+                (locals + (r & !TEMP) as u32) as Reg
+            } else {
+                r
+            }
+        };
+        for op in &mut b.code {
+            map_regs(op, &fix);
+        }
         thread_jumps(&mut b.code);
-        let captures: Vec<u16> = b.captures.iter().map(|c| c.1).collect();
+        let captures: Vec<Reg> = b.captures.iter().map(|c| c.1).collect();
         self.funcs[index as usize] = Some(Function {
             name: b.name,
             params: b.params,
-            locals: b.locals as u16,
+            locals: locals as u16,
+            regs: regs as u16,
             captures,
             code: b.code,
             spans: b.spans,
         });
+        Ok(())
     }
 
     fn constant(&mut self, key: String, v: impl FnOnce() -> Value) -> u32 {
@@ -387,13 +446,14 @@ impl<'a> Compiler<'a> {
     fn body(&mut self, body: &Body) -> CResult<()> {
         match body {
             Body::Expr(e) => {
-                self.expr(e)?;
-                self.emit(Op::Return, e.span);
+                let r = self.operand(e, &[])?;
+                self.emit(Op::Return(r), e.span);
             }
             Body::Block(b) => {
                 self.block(b)?;
-                self.emit(Op::Unit, b.span);
-                self.emit(Op::Return, b.span);
+                let t = self.temp()?;
+                self.emit(Op::Unit(t), b.span);
+                self.emit(Op::Return(t), b.span);
             }
         }
         Ok(())
@@ -407,8 +467,7 @@ impl<'a> Compiler<'a> {
         let params: Vec<&str> = d.params.iter().map(|p| p.name.text.as_str()).collect();
         self.start(info.name.clone(), info.module, &params)?;
         self.body(&d.body)?;
-        self.finish(f);
-        Ok(())
+        self.finish(f)
     }
 
     fn compile_view(&mut self, v: ViewId, slot: u32) -> CResult<()> {
@@ -419,7 +478,7 @@ impl<'a> Compiler<'a> {
         let params: Vec<&str> = d.params.iter().map(|p| p.name.text.as_str()).collect();
         self.start(info.name.clone(), info.module, &params)?;
         self.body(&d.body)?;
-        self.finish(slot);
+        self.finish(slot)?;
         self.views.push(ViewMeta {
             name: info.name.clone(),
             module: self.ck.modules[info.module as usize].path.clone(),
@@ -444,10 +503,9 @@ impl<'a> Compiler<'a> {
             info.module,
             &[],
         )?;
-        self.expr(e)?;
-        self.emit(Op::Return, e.span);
-        self.finish(slot);
-        Ok(())
+        let r = self.operand(e, &[])?;
+        self.emit(Op::Return(r), e.span);
+        self.finish(slot)
     }
 
     /// Flows compile to two functions:
@@ -467,21 +525,27 @@ impl<'a> Compiler<'a> {
                 _ => None,
             })
             .collect();
+        let n = states.len();
 
         let params: Vec<&str> = d.params.iter().map(|p| p.name.text.as_str()).collect();
         self.start(format!("{} init", info.name), info.module, &params)?;
+        let mut slots = Vec::new();
         for (name, e) in &states {
-            self.expr(e)?;
-            let slot = self.declare(&name.text)?;
-            self.emit(Op::Store(slot), name.span);
+            let r = self.new_local()?;
+            let m = self.mark();
+            self.expr_to(e, r)?;
+            self.release(m);
+            self.bind(&name.text, r);
+            slots.push(r);
         }
-        for (name, _) in &states {
-            let slot = self.local(&name.text)?.expect("state local");
-            self.emit(Op::Load(slot), name.span);
+        let a = self.temps(n)?;
+        for (i, s) in slots.iter().enumerate() {
+            self.emit(Op::Take(a + i as Reg, *s), d.name.span);
         }
-        self.emit(Op::Record(state_adt, states.len() as u16), d.name.span);
-        self.emit(Op::Return, d.name.span);
-        self.finish(init);
+        let t = self.temp()?;
+        self.emit(Op::Record(state_adt, t, a, n as u16), d.name.span);
+        self.emit(Op::Return(t), d.name.span);
+        self.finish(init)?;
 
         let mut step_params: Vec<&str> = vec!["$state"];
         step_params.extend(d.step.iter().map(|p| p.name.text.as_str()));
@@ -491,44 +555,42 @@ impl<'a> Compiler<'a> {
         let mut state_slots = Vec::new();
         let mut next_slots = Vec::new();
         for (i, (name, _)) in states.iter().enumerate() {
-            self.emit(Op::Load(state_slot), name.span);
-            self.emit(Op::Field(i as u16), name.span);
             let s = self.declare(&name.text)?;
-            self.emit(Op::Store(s), name.span);
+            self.emit(Op::TakeField(s, state_slot, i as u16), name.span);
             state_slots.push(s);
             next_slots.push(None);
         }
-        let out = self.new_slot()?;
-        self.emit(Op::Unit, d.name.span);
-        self.emit(Op::Store(out), d.name.span);
-        for s in d.body.stmts.iter().skip(states.len()) {
+        let out = self.new_local()?;
+        self.emit(Op::Unit(out), d.name.span);
+        for s in d.body.stmts.iter().skip(n) {
+            let m = self.mark();
             match &s.kind {
                 StmtKind::Next { name, value } => {
                     let i = states
                         .iter()
                         .position(|(n, _)| n.text == name.text)
                         .expect("checked state");
-                    self.expr(value)?;
-                    let slot = self.new_slot()?;
-                    self.emit(Op::Store(slot), s.span);
+                    let slot = self.new_local()?;
+                    self.expr_to(value, slot)?;
                     next_slots[i] = Some(slot);
                 }
-                StmtKind::Output(e) => {
-                    self.expr(e)?;
-                    self.emit(Op::Store(out), s.span);
-                }
+                StmtKind::Output(e) => self.expr_to(e, out)?,
                 _ => self.stmt(s)?,
             }
+            self.release(m);
         }
+        let pair = self.temps(2)?;
+        let a = self.temps(n)?;
         for (i, (name, _)) in states.iter().enumerate() {
             let slot = next_slots[i].unwrap_or(state_slots[i]);
-            self.emit(Op::Take(slot), name.span);
+            self.emit(Op::Take(a + i as Reg, slot), name.span);
         }
-        self.emit(Op::Record(state_adt, states.len() as u16), d.name.span);
-        self.emit(Op::Take(out), d.name.span);
-        self.emit(Op::Tuple(2), d.name.span);
-        self.emit(Op::Return, d.name.span);
-        self.finish(step);
+        self.emit(Op::Record(state_adt, pair, a, n as u16), d.name.span);
+        self.emit(Op::Take(pair + 1, out), d.name.span);
+        let t = self.temp()?;
+        self.emit(Op::Tuple(t, pair, 2), d.name.span);
+        self.emit(Op::Return(t), d.name.span);
+        self.finish(step)?;
 
         self.flows.push(FlowMeta {
             name: info.name.clone(),
@@ -614,34 +676,34 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn path_value(&mut self, p: CPath, span: Span) -> CResult<()> {
-        match p {
+    /// A float known while compiling: a literal or a float constant.
+    fn float_known(&self, e: &Expr) -> Option<f64> {
+        if let ExprKind::Float(v) = e.kind {
+            return Some(v);
+        }
+        match self.path(e)? {
+            CPath::Const(id) => match self.ck.decls.consts[id as usize].value {
+                Some(ConstVal::Float(v)) => Some(v),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn path_value(&mut self, p: CPath, dst: Reg, span: Span) -> CResult<()> {
+        let op = match p {
             CPath::Const(id) => match self.ck.decls.consts[id as usize].value.clone() {
-                Some(ConstVal::Int(v)) => {
-                    self.emit(Op::Int(v), span);
-                }
-                Some(ConstVal::Float(v)) => {
-                    self.emit(Op::Float(v), span);
-                }
-                Some(ConstVal::Bool(v)) => {
-                    self.emit(Op::Bool(v), span);
-                }
-                Some(ConstVal::Str(s)) => {
-                    let c = self.str_const(&s);
-                    self.emit(Op::Const(c), span);
-                }
+                Some(ConstVal::Int(v)) => Op::Int(dst, v),
+                Some(ConstVal::Float(v)) => Op::Float(dst, v),
+                Some(ConstVal::Bool(v)) => Op::Bool(dst, v),
+                Some(ConstVal::Str(s)) => Op::Const(dst, self.str_const(&s)),
                 None => return Err("internal: a constant without a value".into()),
             },
-            CPath::Fn(f) => {
-                let c = self.fn_value(f);
-                self.emit(Op::Const(c), span);
-            }
-            CPath::Variant(adt, tag) => {
-                let c = self.unit_variant(adt, tag);
-                self.emit(Op::Const(c), span);
-            }
+            CPath::Fn(f) => Op::Const(dst, self.fn_value(f)),
+            CPath::Variant(adt, tag) => Op::Const(dst, self.unit_variant(adt, tag)),
             _ => return Err("internal: a type or module used as a value".into()),
-        }
+        };
+        self.emit(op, span);
         Ok(())
     }
 
@@ -703,21 +765,63 @@ impl<'a> Compiler<'a> {
 
     // ---- expressions ----
 
-    fn expr(&mut self, e: &Expr) -> CResult<()> {
+    /// A local that `e` names and that may be read in place: not about to be moved.
+    fn plain_local(&mut self, e: &Expr) -> CResult<Option<Reg>> {
+        match &e.kind {
+            ExprKind::Name(n) if self.cur().take.as_deref() != Some(n.text.as_str()) => {
+                self.local(&n.text)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// A register holding the value of `e`: the local itself when `e` names one that the
+    /// operands evaluated after it (`later`) cannot change, else a fresh temporary.
+    fn operand(&mut self, e: &Expr, later: &[&Expr]) -> CResult<Reg> {
+        if let ExprKind::Name(n) = &e.kind {
+            if let Some(r) = self.plain_local(e)? {
+                if !later.iter().any(|x| may_change(x, &n.text)) {
+                    return Ok(r);
+                }
+            }
+        }
+        let t = self.temp()?;
+        self.expr_to(e, t)?;
+        Ok(t)
+    }
+
+    /// Evaluates `args` into consecutive temporaries; returns the first.
+    fn args_to(&mut self, args: &[Expr]) -> CResult<Reg> {
+        let a = self.temps(args.len())?;
+        for (i, x) in args.iter().enumerate() {
+            self.expr_to(x, a + i as Reg)?;
+        }
+        Ok(a)
+    }
+
+    /// Compiles `e` so that its value ends up in `dst`.
+    fn expr_to(&mut self, e: &Expr, dst: Reg) -> CResult<()> {
+        let m = self.mark();
+        self.expr_inner(e, dst)?;
+        self.release(m);
+        Ok(())
+    }
+
+    fn expr_inner(&mut self, e: &Expr, dst: Reg) -> CResult<()> {
         let span = e.span;
         match &e.kind {
             ExprKind::Int(v) => {
-                self.emit(Op::Int(*v), span);
+                self.emit(Op::Int(dst, *v), span);
             }
             ExprKind::Float(v) => {
-                self.emit(Op::Float(*v), span);
+                self.emit(Op::Float(dst, *v), span);
             }
             ExprKind::Bool(v) => {
-                self.emit(Op::Bool(*v), span);
+                self.emit(Op::Bool(dst, *v), span);
             }
             ExprKind::Str(s) => {
                 let c = self.str_const(s);
-                self.emit(Op::Const(c), span);
+                self.emit(Op::Const(dst, c), span);
             }
             ExprKind::Name(n) => match self.local(&n.text)? {
                 Some(slot) => {
@@ -729,16 +833,16 @@ impl<'a> Compiler<'a> {
                             .any(|s| s.get(&n.text) == Some(&slot));
                     if take {
                         self.cur().take = None;
-                        self.emit(Op::Take(slot), span);
-                    } else {
-                        self.emit(Op::Load(slot), span);
+                        self.emit(Op::Take(dst, slot), span);
+                    } else if slot != dst {
+                        self.emit(Op::Move(dst, slot), span);
                     }
                 }
                 None => {
                     let p = self
                         .path(e)
                         .ok_or_else(|| format!("internal: unresolved name {}", n.text))?;
-                    self.path_value(p, span)?;
+                    self.path_value(p, dst, span)?;
                 }
             },
             ExprKind::Variant(name, args) => {
@@ -746,64 +850,62 @@ impl<'a> Compiler<'a> {
                 let (adt, tag) = self
                     .variant_of(&ty, &name.text)
                     .ok_or("internal: unresolved variant")?;
-                self.variant(adt, tag, args.as_deref(), span)?;
+                self.variant(adt, tag, args.as_deref(), dst, span)?;
             }
             ExprKind::Field(base, name) => {
                 if let Some(p) = self.path(e) {
-                    return self.path_value(p, span);
-                }
-                let local = self.plain_local(base)?;
-                if local.is_none() {
-                    self.expr(base)?;
+                    return self.path_value(p, dst, span);
                 }
                 let bt = self.ty(base);
+                let b = self.operand(base, &[])?;
                 let op = match (&bt, name.text.as_str()) {
                     (Ty::Adt(..), _) => Op::Field(
+                        dst,
+                        b,
                         self.record_field(&bt, &name.text)
                             .ok_or("internal: field")?,
                     ),
-                    (_, "id") => Op::BuiltinField(BField::Id),
-                    (_, "position") => Op::BuiltinField(BField::Position),
-                    (_, "payload") => Op::BuiltinField(BField::Payload),
-                    (_, "source") => Op::BuiltinField(BField::Source),
-                    (_, "target") => Op::BuiltinField(BField::Target),
-                    (_, "key") => Op::BuiltinField(BField::Key),
-                    (_, "x") => Op::BuiltinField(BField::X),
-                    (_, "y") => Op::BuiltinField(BField::Y),
-                    (_, "z") => Op::BuiltinField(BField::Z),
+                    (_, "id") => Op::BField(dst, b, BField::Id),
+                    (_, "position") => Op::BField(dst, b, BField::Position),
+                    (_, "payload") => Op::BField(dst, b, BField::Payload),
+                    (_, "source") => Op::BField(dst, b, BField::Source),
+                    (_, "target") => Op::BField(dst, b, BField::Target),
+                    (_, "key") => Op::BField(dst, b, BField::Key),
+                    (_, "x") => Op::BField(dst, b, BField::X),
+                    (_, "y") => Op::BField(dst, b, BField::Y),
+                    (_, "z") => Op::BField(dst, b, BField::Z),
                     _ => return Err(format!("internal: field {}", name.text)),
-                };
-                // Reading a field of a local needs no copy of the whole value.
-                let op = match (local, op) {
-                    (Some(s), Op::Field(i)) => Op::LoadField(s, i),
-                    (Some(s), Op::BuiltinField(f)) => Op::LoadBField(s, f),
-                    (Some(_), _) => return Err("internal: field op".into()),
-                    (None, op) => op,
                 };
                 self.emit(op, span);
             }
             ExprKind::TypeArgs(..) => {
                 let p = self.path(e).ok_or("internal: type arguments")?;
-                self.path_value(p, span)?;
+                self.path_value(p, dst, span)?;
             }
-            ExprKind::Call(callee, args) => self.call(e, callee, args)?,
+            ExprKind::Call(callee, args) => self.call(e, callee, args, dst)?,
             ExprKind::Index(base, index) => {
-                self.expr(base)?;
-                self.expr(index)?;
-                self.emit(Op::Index, span);
+                let b = self.operand(base, &[index])?;
+                let k = self.operand(index, &[])?;
+                self.emit(Op::Index(dst, b, k), span);
             }
             ExprKind::Construct(path, fields) => {
                 let ty = self.ty(e);
                 match &ty {
                     Ty::Point3 | Ty::Vec3 => {
-                        for name in ["x", "y", "z"] {
-                            let f = fields
+                        let mut regs = [0 as Reg; 3];
+                        let order: Vec<&FieldInit> = ["x", "y", "z"]
+                            .iter()
+                            .map(|n| fields.iter().find(|f| f.name.text == *n))
+                            .collect::<Option<_>>()
+                            .ok_or("internal: point field")?;
+                        for i in 0..3 {
+                            let later: Vec<&Expr> = order[i + 1..]
                                 .iter()
-                                .find(|f| f.name.text == name)
-                                .ok_or("internal: point field")?;
-                            self.field_init(f)?;
+                                .filter_map(|f| f.value.as_ref())
+                                .collect();
+                            regs[i] = self.field_operand(order[i], &later)?;
                         }
-                        self.emit(Op::P3(ty == Ty::Vec3), span);
+                        self.emit(Op::P3(ty == Ty::Vec3, dst, regs[0], regs[1], regs[2]), span);
                     }
                     Ty::Adt(id, _) => {
                         let id = *id;
@@ -811,154 +913,230 @@ impl<'a> Compiler<'a> {
                             return Err("internal: construct".into());
                         };
                         let names: Vec<String> = decl.iter().map(|f| f.name.clone()).collect();
+                        let a = self.temps(names.len())?;
                         for (i, name) in names.iter().enumerate() {
+                            let r = a + i as Reg;
                             match fields.iter().find(|f| &f.name.text == name) {
-                                Some(f) => self.field_init(f)?,
+                                Some(f) => self.field_to(f, r)?,
                                 None => {
                                     let func = *self
                                         .defaults
                                         .get(&(id, i))
                                         .ok_or("internal: missing default")?;
-                                    self.emit(Op::Call(func, 0), path.span);
+                                    self.emit(Op::Call(func, r, r, 0), path.span);
                                 }
                             }
                         }
-                        self.emit(Op::Record(rt_adt(id), names.len() as u16), span);
+                        self.emit(Op::Record(rt_adt(id), dst, a, names.len() as u16), span);
                     }
                     _ => return Err("internal: construct type".into()),
                 }
             }
             ExprKind::With(base, fields) => {
-                self.expr(base)?;
+                // Built in a fresh register: the fields may still read the destination.
+                if dst & TEMP == 0 {
+                    let t = self.temp()?;
+                    self.expr_inner(e, t)?;
+                    self.emit(Op::Move(dst, t), span);
+                    return Ok(());
+                }
+                self.expr_to(base, dst)?;
                 let bt = self.ty(base);
                 for f in fields {
                     let i = self
                         .record_field(&bt, &f.name.text)
                         .ok_or("internal: with field")?;
-                    self.field_init(f)?;
-                    self.emit(Op::SetField(i), f.name.span);
+                    let m = self.mark();
+                    let v = self.field_operand(f, &[])?;
+                    self.emit(Op::PutField(dst, i, v), f.name.span);
+                    self.release(m);
                 }
             }
             ExprKind::Array(items) => {
-                for i in items {
-                    self.expr(i)?;
-                }
-                self.emit(Op::Array(items.len() as u32), span);
+                let a = self.args_to(items)?;
+                self.emit(Op::Array(dst, a, items.len() as u16), span);
             }
             ExprKind::MapLit(_, _, entries) => {
-                for (k, v) in entries {
-                    self.expr(k)?;
-                    self.expr(v)?;
+                let a = self.temps(2 * entries.len())?;
+                for (i, (k, v)) in entries.iter().enumerate() {
+                    self.expr_to(k, a + 2 * i as Reg)?;
+                    self.expr_to(v, a + 2 * i as Reg + 1)?;
                 }
-                self.emit(Op::Map(entries.len() as u32), span);
+                self.emit(Op::Map(dst, a, entries.len() as u16), span);
             }
             ExprKind::Unary(op, inner) => {
-                self.expr(inner)?;
-                let t = self.ty(inner);
-                let op = match (op, t) {
-                    (UnOp::Not, _) => Op::Not,
-                    (UnOp::Neg, Ty::Int) => Op::NegI,
-                    (UnOp::Neg, Ty::Float) => Op::NegF,
-                    (UnOp::Neg, _) => Op::Neg,
+                if *op == UnOp::Neg {
+                    if let Some(v) = self.int_known(inner).and_then(i64::checked_neg) {
+                        self.emit(Op::Int(dst, v), span);
+                        return Ok(());
+                    }
+                    if let Some(v) = self.float_known(inner) {
+                        self.emit(Op::Float(dst, -v), span);
+                        return Ok(());
+                    }
+                }
+                let x = self.operand(inner, &[])?;
+                let op = match (op, self.ty(inner)) {
+                    (UnOp::Not, _) => Op::Not(dst, x),
+                    (UnOp::Neg, Ty::Int) => Op::NegI(dst, x),
+                    (UnOp::Neg, Ty::Float) => Op::NegF(dst, x),
+                    (UnOp::Neg, _) => Op::Neg(dst, x),
                 };
                 self.emit(op, span);
             }
-            ExprKind::Binary(op, l, r) => self.binary(*op, l, r, span)?,
+            ExprKind::Binary(op, l, r) => self.binary(*op, l, r, dst, span)?,
             ExprKind::Try(inner) => {
-                self.expr(inner)?;
-                let at = self.emit(Op::TryOr(0), span);
-                self.emit(Op::Return, span);
+                let r = self.operand(inner, &[])?;
+                let at = self.emit(Op::TryOr(dst, r, 0), span);
+                self.emit(Op::Return(r), span);
                 let ok = self.here();
                 self.patch(at, ok);
             }
-            ExprKind::Match(subject, arms) => self.match_(subject, arms, false)?,
+            ExprKind::Match(subject, arms) => self.match_(subject, arms, Some(dst))?,
             ExprKind::Tuple(items) => {
-                for i in items {
-                    self.expr(i)?;
-                }
-                self.emit(Op::Tuple(items.len() as u16), span);
+                let a = self.args_to(items)?;
+                self.emit(Op::Tuple(dst, a, items.len() as u16), span);
             }
-            ExprKind::Lambda(params, _, body) => self.lambda(params, body, span)?,
+            ExprKind::Lambda(params, _, body) => self.lambda(params, body, dst, span)?,
         }
         Ok(())
     }
 
-    fn field_init(&mut self, f: &FieldInit) -> CResult<()> {
+    fn field_to(&mut self, f: &FieldInit, dst: Reg) -> CResult<()> {
         match &f.value {
-            Some(v) => self.expr(v),
+            Some(v) => self.expr_to(v, dst),
             None => {
                 let slot = self.local(&f.name.text)?.ok_or("internal: shorthand")?;
-                self.emit(Op::Load(slot), f.name.span);
+                self.emit(Op::Move(dst, slot), f.name.span);
                 Ok(())
             }
         }
     }
 
-    fn variant(&mut self, adt: AdtRef, tag: u32, args: Option<&[Expr]>, span: Span) -> CResult<()> {
+    fn field_operand(&mut self, f: &FieldInit, later: &[&Expr]) -> CResult<Reg> {
+        match &f.value {
+            Some(v) => self.operand(v, later),
+            None => {
+                let slot = self.local(&f.name.text)?.ok_or("internal: shorthand")?;
+                if later.iter().any(|x| may_change(x, &f.name.text)) {
+                    let t = self.temp()?;
+                    self.emit(Op::Move(t, slot), f.name.span);
+                    return Ok(t);
+                }
+                Ok(slot)
+            }
+        }
+    }
+
+    fn variant(
+        &mut self,
+        adt: AdtRef,
+        tag: u32,
+        args: Option<&[Expr]>,
+        dst: Reg,
+        span: Span,
+    ) -> CResult<()> {
         match args {
             Some(args) if !args.is_empty() => {
-                for a in args {
-                    self.expr(a)?;
-                }
-                self.emit(Op::Variant(adt, tag, args.len() as u16), span);
+                let a = self.args_to(args)?;
+                self.emit(Op::Variant(adt, tag, dst, a, args.len() as u16), span);
             }
             _ => {
                 let c = self.unit_variant(adt, tag);
-                self.emit(Op::Const(c), span);
+                self.emit(Op::Const(dst, c), span);
             }
         }
         Ok(())
     }
 
-    fn binary(&mut self, op: BinOp, l: &Expr, r: &Expr, span: Span) -> CResult<()> {
-        match op {
-            BinOp::And | BinOp::Or => {
-                self.expr(l)?;
-                let short = self.emit(
-                    if op == BinOp::And {
-                        Op::JumpIfFalse(0)
-                    } else {
-                        Op::JumpIfTrue(0)
-                    },
-                    span,
-                );
-                self.expr(r)?;
-                let done = self.emit(Op::Jump(0), span);
-                let at = self.here();
-                self.patch(short, at);
-                self.emit(Op::Bool(op == BinOp::Or), span);
-                let end = self.here();
-                self.patch(done, end);
+    /// A right operand known while compiling, as an immediate for `ty`.
+    fn imm(&self, e: &Expr, int: bool, float: bool) -> Option<Imm> {
+        if int {
+            return i32::try_from(self.int_known(e)?).ok().map(Imm::I);
+        }
+        if float {
+            return self.float_known(e).map(Imm::F);
+        }
+        None
+    }
+
+    fn imm_op(op: Arith, d: Reg, a: Reg, k: Imm) -> Op {
+        match (op, k) {
+            (Arith::Add, Imm::I(k)) => Op::AddIK(d, a, k),
+            (Arith::Sub, Imm::I(k)) => match k.checked_neg() {
+                Some(n) => Op::AddIK(d, a, n),
+                None => Op::ArithIK(op, d, a, k),
+            },
+            (op, Imm::I(k)) => Op::ArithIK(op, d, a, k),
+            (op, Imm::F(k)) => Op::ArithFK(op, d, a, k),
+        }
+    }
+
+    fn binary(&mut self, op: BinOp, l: &Expr, r: &Expr, dst: Reg, span: Span) -> CResult<()> {
+        if let BinOp::And | BinOp::Or = op {
+            // The left value lands in the destination first, so build it in a fresh register.
+            if dst & TEMP == 0 {
+                let t = self.temp()?;
+                self.binary(op, l, r, t, span)?;
+                self.emit(Op::Move(dst, t), span);
                 return Ok(());
             }
-            _ => {}
+            self.expr_to(l, dst)?;
+            let short = self.emit(Op::JumpIf(dst, op == BinOp::Or, 0), span);
+            self.expr_to(r, dst)?;
+            let end = self.here();
+            self.patch(short, end);
+            return Ok(());
         }
-        self.expr(l)?;
-        self.expr(r)?;
         let (lt, rt) = (self.ty(l), self.ty(r));
         let int = lt == Ty::Int && rt == Ty::Int;
         let float = lt == Ty::Float && rt == Ty::Float;
+        let ar = match op {
+            BinOp::Add => Some(Arith::Add),
+            BinOp::Sub => Some(Arith::Sub),
+            BinOp::Mul => Some(Arith::Mul),
+            BinOp::Div => Some(Arith::Div),
+            BinOp::Rem => Some(Arith::Rem),
+            _ => None,
+        };
+        if let Some(ar) = ar {
+            if let Some(k) = self.imm(r, int, float) {
+                let a = self.operand(l, &[])?;
+                self.emit(Self::imm_op(ar, dst, a, k), span);
+                return Ok(());
+            }
+            // `2.0 * x`: the constant can go on the right.
+            if matches!(ar, Arith::Add | Arith::Mul) {
+                if let Some(k) = self.imm(l, int, float) {
+                    let b = self.operand(r, &[])?;
+                    self.emit(Self::imm_op(ar, dst, b, k), span);
+                    return Ok(());
+                }
+            }
+        }
+        let a = self.operand(l, &[r])?;
+        let b = self.operand(r, &[])?;
         let o = match op {
-            BinOp::Eq => Op::Eq,
-            BinOp::Ne => Op::Ne,
-            BinOp::Lt => Op::Lt,
-            BinOp::Le => Op::Le,
-            BinOp::Gt => Op::Gt,
-            BinOp::Ge => Op::Ge,
-            BinOp::Add if int => Op::AddI,
-            BinOp::Sub if int => Op::SubI,
-            BinOp::Mul if int => Op::MulI,
-            BinOp::Div if int => Op::DivI,
-            BinOp::Rem if int => Op::RemI,
-            BinOp::Add if float => Op::AddF,
-            BinOp::Sub if float => Op::SubF,
-            BinOp::Mul if float => Op::MulF,
-            BinOp::Div if float => Op::DivF,
-            BinOp::Add => Op::Arith(Arith::Add),
-            BinOp::Sub => Op::Arith(Arith::Sub),
-            BinOp::Mul => Op::Arith(Arith::Mul),
-            BinOp::Div => Op::Arith(Arith::Div),
-            BinOp::Rem => Op::Arith(Arith::Rem),
+            BinOp::Eq => Op::Compare(Cmp::Eq, dst, a, b),
+            BinOp::Ne => Op::Compare(Cmp::Ne, dst, a, b),
+            BinOp::Lt => Op::Compare(Cmp::Lt, dst, a, b),
+            BinOp::Le => Op::Compare(Cmp::Le, dst, a, b),
+            BinOp::Gt => Op::Compare(Cmp::Gt, dst, a, b),
+            BinOp::Ge => Op::Compare(Cmp::Ge, dst, a, b),
+            BinOp::Add if int => Op::AddI(dst, a, b),
+            BinOp::Sub if int => Op::SubI(dst, a, b),
+            BinOp::Mul if int => Op::MulI(dst, a, b),
+            BinOp::Div if int => Op::DivI(dst, a, b),
+            BinOp::Rem if int => Op::RemI(dst, a, b),
+            BinOp::Add if float => Op::AddF(dst, a, b),
+            BinOp::Sub if float => Op::SubF(dst, a, b),
+            BinOp::Mul if float => Op::MulF(dst, a, b),
+            BinOp::Div if float => Op::DivF(dst, a, b),
+            BinOp::Add => Op::Arith(Arith::Add, dst, a, b),
+            BinOp::Sub => Op::Arith(Arith::Sub, dst, a, b),
+            BinOp::Mul => Op::Arith(Arith::Mul, dst, a, b),
+            BinOp::Div => Op::Arith(Arith::Div, dst, a, b),
+            BinOp::Rem => Op::Arith(Arith::Rem, dst, a, b),
             BinOp::And | BinOp::Or => unreachable!(),
         };
         self.emit(o, span);
@@ -1010,23 +1188,24 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr]) -> CResult<()> {
+    fn call(&mut self, e: &Expr, callee: &Expr, args: &[Expr], dst: Reg) -> CResult<()> {
         let span = e.span;
+        let n = args.len() as u8;
         let module = self.cur().module;
-        if let ExprKind::Name(n) = &callee.kind {
-            if !self.is_local(&n.text)
-                && !self.ck.modules[module as usize].scope.contains_key(&n.text)
+        if let ExprKind::Name(name) = &callee.kind {
+            if !self.is_local(&name.text)
+                && !self.ck.modules[module as usize]
+                    .scope
+                    .contains_key(&name.text)
             {
-                let builtin = match n.text.as_str() {
+                let builtin = match name.text.as_str() {
                     "Rng" => Some(Builtin::RngNew),
                     "Space" => Some(Builtin::SpaceNew),
                     other => Builtin::from_name(other),
                 };
                 if let Some(b) = builtin {
-                    for a in args {
-                        self.expr(a)?;
-                    }
-                    self.emit(Op::Builtin(b, args.len() as u8), span);
+                    let a = self.args_to(args)?;
+                    self.emit(Op::Builtin(b, dst, a, n), span);
                     return Ok(());
                 }
             }
@@ -1034,7 +1213,7 @@ impl<'a> Compiler<'a> {
         if let ExprKind::TypeArgs(base, _) = &callee.kind {
             if matches!(&base.kind, ExprKind::Name(n) if n.text == "Space" && !self.is_local("Space"))
             {
-                self.emit(Op::Builtin(Builtin::SpaceNew, 0), span);
+                self.emit(Op::Builtin(Builtin::SpaceNew, dst, dst, 0), span);
                 return Ok(());
             }
         }
@@ -1043,39 +1222,34 @@ impl<'a> Compiler<'a> {
                 let bt = self.ty(base);
                 if let Some((m, mutating)) = Self::method_of(&bt, &name.text) {
                     if mutating {
-                        return self.mutating_call(base, m, args, span);
+                        return self.mutating_call(base, m, args, dst, span);
                     }
-                    self.expr(base)?;
-                    for a in args {
-                        self.expr(a)?;
-                    }
-                    self.emit(Op::Method(m, args.len() as u8), span);
+                    let later: Vec<&Expr> = args.iter().collect();
+                    let recv = self.operand(base, &later)?;
+                    let a = self.args_to(args)?;
+                    self.emit(Op::Method(m, dst, recv, a, n), span);
                     return Ok(());
                 }
             }
         }
         match self.path(callee) {
-            Some(CPath::Variant(adt, tag)) => return self.variant(adt, tag, Some(args), span),
+            Some(CPath::Variant(adt, tag)) => return self.variant(adt, tag, Some(args), dst, span),
             Some(CPath::Fn(f)) => {
-                for a in args {
-                    self.expr(a)?;
-                }
-                self.emit(Op::Call(f, args.len() as u8), span);
+                let a = self.args_to(args)?;
+                self.emit(Op::Call(f, dst, a, n), span);
                 return Ok(());
             }
             Some(_) => return Err("internal: calling a type".into()),
             None => {}
         }
-        for a in args {
-            self.expr(a)?;
-        }
-        self.expr(callee)?;
-        self.emit(Op::CallValue(args.len() as u8), span);
+        let a = self.args_to(args)?;
+        let c = self.operand(callee, &[])?;
+        self.emit(Op::CallValue(dst, c, a, n), span);
         Ok(())
     }
 
     /// Splits a place such as `a.b[i]` into its root local and the steps below it.
-    fn place<'e>(&mut self, e: &'e Expr, steps: &mut Vec<Step<'e>>) -> CResult<u16> {
+    fn place<'e>(&mut self, e: &'e Expr, steps: &mut Vec<Step<'e>>) -> CResult<Reg> {
         match &e.kind {
             ExprKind::Name(n) => self
                 .local(&n.text)?
@@ -1098,180 +1272,180 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    /// Evaluates index expressions of a place into temporaries, in order.
-    fn place_keys(&mut self, steps: &[Step]) -> CResult<Vec<Option<u16>>> {
+    /// Evaluates the index expressions of a place, in order, into locals: each is used twice.
+    fn place_keys(&mut self, steps: &[Step]) -> CResult<Vec<Option<Reg>>> {
         let mut keys = Vec::new();
         for s in steps {
             match s {
                 Step::Field(_) => keys.push(None),
                 Step::Index(e) => {
-                    self.expr(e)?;
-                    let t = self.new_slot()?;
-                    self.emit(Op::Store(t), e.span);
-                    keys.push(Some(t));
+                    let k = self.new_local()?;
+                    self.expr_to(e, k)?;
+                    keys.push(Some(k));
                 }
             }
         }
         Ok(keys)
     }
 
-    /// Moves the root out and walks down `steps`, leaving the chain of containers on the stack.
-    fn take_down(&mut self, root: u16, steps: &[Step], keys: &[Option<u16>], span: Span) {
-        self.emit(Op::Take(root), span);
+    /// Moves each container along `steps` out of its parent into a temporary; the root is
+    /// updated where it lives. Returns the chain of registers, the root first.
+    fn take_down(
+        &mut self,
+        root: Reg,
+        steps: &[Step],
+        keys: &[Option<Reg>],
+        span: Span,
+    ) -> CResult<Vec<Reg>> {
+        let mut chain = vec![root];
         for (s, k) in steps.iter().zip(keys) {
+            let parent = *chain.last().unwrap();
+            let t = self.temp()?;
             match (s, k) {
-                (Step::Field(i), _) => {
-                    self.emit(Op::TakeField(*i), span);
-                }
-                (Step::Index(_), Some(k)) => {
-                    self.emit(Op::Load(*k), span);
-                    self.emit(Op::TakeIndex, span);
-                }
-                _ => {}
-            }
+                (Step::Field(i), _) => self.emit(Op::TakeField(t, parent, *i), span),
+                (Step::Index(_), Some(k)) => self.emit(Op::TakeIndex(t, parent, *k), span),
+                _ => return Err("internal: place key".into()),
+            };
+            chain.push(t);
         }
+        Ok(chain)
     }
 
-    /// Puts the modified value at the top back through the chain and stores the root.
-    fn put_up(&mut self, root: u16, steps: &[Step], span: Span) {
-        for s in steps.iter().rev() {
-            match s {
-                Step::Field(i) => self.emit(Op::PutField(*i), span),
-                Step::Index(_) => self.emit(Op::PutIndex, span),
+    /// Puts each container of the chain back into its parent, innermost first.
+    fn put_up(&mut self, steps: &[Step], keys: &[Option<Reg>], chain: &[Reg], span: Span) {
+        for (j, (s, k)) in steps.iter().zip(keys).enumerate().rev() {
+            match (s, k) {
+                (Step::Field(i), _) => self.emit(Op::PutField(chain[j], *i, chain[j + 1]), span),
+                (_, Some(k)) => self.emit(Op::PutIndex(chain[j], *k, chain[j + 1]), span),
+                _ => continue,
             };
         }
-        self.emit(Op::Store(root), span);
     }
 
-    fn mutating_call(&mut self, recv: &Expr, m: Method, args: &[Expr], span: Span) -> CResult<()> {
+    fn mutating_call(
+        &mut self,
+        recv: &Expr,
+        m: Method,
+        args: &[Expr],
+        dst: Reg,
+        span: Span,
+    ) -> CResult<()> {
+        let n = args.len() as u8;
         let mut steps = Vec::new();
         let root = self.place(recv, &mut steps)?;
-        if m == Method::Append && steps.is_empty() {
-            self.expr(&args[0])?;
-            self.emit(Op::AppendLocal(root), span);
-            self.emit(Op::Unit, span);
+        if steps.is_empty() {
+            if m == Method::Append {
+                let v = self.operand(&args[0], &[])?;
+                self.emit(Op::Append(root, v), span);
+                self.emit(Op::Unit(dst), span);
+                return Ok(());
+            }
+            let a = self.args_to(args)?;
+            self.emit(Op::MethodMut(m, dst, root, a, n), span);
             return Ok(());
         }
         let keys = self.place_keys(&steps)?;
-        let mut arg_slots = Vec::new();
-        for a in args {
-            self.expr(a)?;
-            let t = self.new_slot()?;
-            self.emit(Op::Store(t), a.span);
-            arg_slots.push(t);
-        }
-        self.take_down(root, &steps, &keys, span);
-        for t in &arg_slots {
-            self.emit(Op::Load(*t), span);
-        }
-        self.emit(Op::MethodMut(m, args.len() as u8), span);
-        let result = self.new_slot()?;
-        self.emit(Op::Store(result), span);
-        self.put_up(root, &steps, span);
-        self.emit(Op::Load(result), span);
+        let a = self.args_to(args)?;
+        let chain = self.take_down(root, &steps, &keys, span)?;
+        self.emit(Op::MethodMut(m, dst, *chain.last().unwrap(), a, n), span);
+        self.put_up(&steps, &keys, &chain, span);
         Ok(())
     }
 
-    fn lambda(&mut self, params: &[LambdaParam], body: &Body, span: Span) -> CResult<()> {
+    fn lambda(&mut self, params: &[LambdaParam], body: &Body, dst: Reg, span: Span) -> CResult<()> {
         let module = self.cur().module;
         let index = self.reserve();
         let names: Vec<&str> = params.iter().map(|p| p.name.text.as_str()).collect();
         let parent = self.cur().name.clone();
         self.start(format!("{parent} lambda"), module, &names)?;
         self.body(body)?;
-        let captures: Vec<u16> = self.cur().captures.iter().map(|c| c.2).collect();
-        self.finish(index);
-        for slot in &captures {
-            self.emit(Op::Load(*slot), span);
+        let captures: Vec<Reg> = self.cur().captures.iter().map(|c| c.2).collect();
+        self.finish(index)?;
+        let a = self.temps(captures.len())?;
+        for (i, slot) in captures.iter().enumerate() {
+            self.emit(Op::Move(a + i as Reg, *slot), span);
         }
-        self.emit(Op::Closure(index, captures.len() as u16), span);
+        self.emit(Op::Closure(index, dst, a, captures.len() as u16), span);
         Ok(())
     }
 
     // ---- match ----
 
-    /// Leaves the match value on the stack for expressions; nothing for statements.
-    fn match_(&mut self, subject: &Expr, arms: &[Arm], as_stmt: bool) -> CResult<()> {
+    /// Puts the value in `dst` for expressions; statements pass None.
+    fn match_(&mut self, subject: &Expr, arms: &[Arm], dst: Option<Reg>) -> CResult<()> {
         let st = self.ty(subject);
         // Arm tests run before any arm body and bindings copy, so a local subject is tested
         // where it lives.
         let subj = match self.plain_local(subject)? {
             Some(s) => s,
             None => {
-                self.expr(subject)?;
-                let s = self.new_slot()?;
-                self.emit(Op::Store(s), subject.span);
+                let s = self.new_local()?;
+                self.expr_to(subject, s)?;
                 s
             }
         };
         let mut ends = Vec::new();
         for arm in arms {
             self.push_scope();
+            let m = self.mark();
             let mut fails = Vec::new();
             self.pattern(&arm.pattern, subj, &st, &mut fails)?;
             if let Some(g) = &arm.guard {
-                self.expr(g)?;
-                fails.push(self.emit(Op::JumpIfFalse(0), g.span));
+                self.branch(g, false, &mut fails)?;
             }
-            match &arm.body {
-                ArmBody::Expr(body) => {
-                    self.expr(body)?;
-                    if as_stmt {
-                        self.emit(Op::Pop, body.span);
+            match (&arm.body, dst) {
+                (ArmBody::Expr(body), Some(d)) => self.expr_to(body, d)?,
+                (ArmBody::Expr(body), None) => {
+                    let t = self.temp()?;
+                    self.expr_to(body, t)?;
+                }
+                (ArmBody::Block(b), d) => {
+                    self.block(b)?;
+                    if let Some(d) = d {
+                        self.emit(Op::Unit(d), b.span);
                     }
                 }
-                ArmBody::Block(b) => self.block(b)?,
             }
+            self.release(m);
             ends.push(self.emit(Op::Jump(0), arm.span));
             let next = self.here();
-            for f in fails {
-                self.patch(f, next);
-            }
+            self.patch_all(fails, next);
             self.pop_scope();
         }
-        if !as_stmt {
+        if let Some(d) = dst {
             // Unreachable: the checker proved the arms exhaustive.
-            self.emit(Op::Unit, subject.span);
+            self.emit(Op::Unit(d), subject.span);
         }
         let end = self.here();
-        for j in ends {
-            self.patch(j, end);
-        }
+        self.patch_all(ends, end);
         Ok(())
     }
 
-    fn pattern(&mut self, p: &Pattern, slot: u16, ty: &Ty, fails: &mut Vec<usize>) -> CResult<()> {
+    fn pattern(&mut self, p: &Pattern, slot: Reg, ty: &Ty, fails: &mut Vec<usize>) -> CResult<()> {
         let span = p.span;
         match &p.kind {
             PatternKind::Wildcard => {}
             PatternKind::Bind(n) => {
-                self.emit(Op::Load(slot), span);
-                let s = self.declare(&n.text)?;
-                self.emit(Op::Store(s), span);
+                let r = self.new_local()?;
+                self.emit(Op::Move(r, slot), span);
+                self.bind(&n.text, r);
             }
-            PatternKind::Int(v) => {
-                self.emit(Op::Load(slot), span);
-                self.emit(Op::Int(*v), span);
-                self.emit(Op::Eq, span);
-                fails.push(self.emit(Op::JumpIfFalse(0), span));
-            }
+            PatternKind::Int(v) => match i32::try_from(*v) {
+                Ok(k) => fails.push(self.emit(Op::BrCmpIK(Cmp::Eq, slot, k, 0), span)),
+                Err(_) => {
+                    let t = self.temp()?;
+                    self.emit(Op::Int(t, *v), span);
+                    fails.push(self.emit(Op::BrCmpI(Cmp::Eq, slot, t, 0), span));
+                }
+            },
             PatternKind::Str(s) => {
-                self.emit(Op::Load(slot), span);
+                let t = self.temp()?;
                 let c = self.str_const(s);
-                self.emit(Op::Const(c), span);
-                self.emit(Op::Eq, span);
-                fails.push(self.emit(Op::JumpIfFalse(0), span));
+                self.emit(Op::Const(t, c), span);
+                fails.push(self.emit(Op::BrCmp(Cmp::Eq, false, slot, t, 0), span));
             }
             PatternKind::Bool(b) => {
-                self.emit(Op::Load(slot), span);
-                fails.push(self.emit(
-                    if *b {
-                        Op::JumpIfFalse(0)
-                    } else {
-                        Op::JumpIfTrue(0)
-                    },
-                    span,
-                ));
+                fails.push(self.emit(Op::JumpIf(slot, !*b, 0), span));
             }
             PatternKind::Tuple(items) => {
                 let Ty::Tuple(tys) = ty else {
@@ -1281,30 +1455,42 @@ impl<'a> Compiler<'a> {
                     if matches!(item.kind, PatternKind::Wildcard) {
                         continue;
                     }
-                    self.emit(Op::LoadVariantField(slot, i as u16), span);
-                    let s = self.new_slot()?;
-                    self.emit(Op::Store(s), span);
-                    self.pattern(item, s, t, fails)?;
+                    self.part(slot, i as u16, item, t, fails)?;
                 }
             }
             PatternKind::Variant(_, name, args) => {
                 let (_, tag) = self
                     .variant_of(ty, &name.text)
                     .ok_or("internal: pattern variant")?;
-                fails.push(self.emit(Op::BrTagL(slot, tag, 0), span));
+                fails.push(self.emit(Op::BrTag(slot, tag, 0), span));
                 let tys = self.variant_fields(ty, tag);
                 for (i, (a, t)) in args.iter().zip(&tys).enumerate() {
                     if matches!(a.kind, PatternKind::Wildcard) {
                         continue;
                     }
-                    self.emit(Op::LoadVariantField(slot, i as u16), span);
-                    let s = self.new_slot()?;
-                    self.emit(Op::Store(s), span);
-                    self.pattern(a, s, t, fails)?;
+                    self.part(slot, i as u16, a, t, fails)?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// Matches field `i` of the variant or tuple in `slot`; a name binds it directly.
+    fn part(
+        &mut self,
+        slot: Reg,
+        i: u16,
+        p: &Pattern,
+        ty: &Ty,
+        fails: &mut Vec<usize>,
+    ) -> CResult<()> {
+        let r = self.new_local()?;
+        self.emit(Op::VField(r, slot, i), p.span);
+        if let PatternKind::Bind(n) = &p.kind {
+            self.bind(&n.text, r);
+            return Ok(());
+        }
+        self.pattern(p, r, ty, fails)
     }
 
     // ---- statements ----
@@ -1312,19 +1498,28 @@ impl<'a> Compiler<'a> {
     fn block(&mut self, b: &Block) -> CResult<()> {
         self.push_scope();
         for s in &b.stmts {
+            let m = self.mark();
             self.stmt(s)?;
+            self.release(m);
         }
         self.pop_scope();
         Ok(())
+    }
+
+    fn new_loop(&mut self) {
+        self.cur().loops.push(Loop {
+            breaks: vec![],
+            continues: vec![],
+        });
     }
 
     fn stmt(&mut self, s: &Stmt) -> CResult<()> {
         let span = s.span;
         match &s.kind {
             StmtKind::Let { name, value, .. } => {
-                self.expr(value)?;
-                let slot = self.declare(&name.text)?;
-                self.emit(Op::Store(slot), span);
+                let r = self.new_local()?;
+                self.expr_to(value, r)?;
+                self.bind(&name.text, r);
             }
             StmtKind::Assign { target, op, value } => self.assign(target, *op, value, span)?,
             StmtKind::If {
@@ -1332,34 +1527,33 @@ impl<'a> Compiler<'a> {
                 then,
                 otherwise,
             } => {
-                let skip = self.jump_if_false(cond)?;
+                let mut skip = Vec::new();
+                self.branch(cond, false, &mut skip)?;
                 self.block(then)?;
                 match otherwise {
                     Some(o) => {
                         let done = self.emit(Op::Jump(0), span);
                         let at = self.here();
-                        self.patch(skip, at);
+                        self.patch_all(skip, at);
                         self.block(o)?;
                         let end = self.here();
                         self.patch(done, end);
                     }
                     None => {
                         let at = self.here();
-                        self.patch(skip, at);
+                        self.patch_all(skip, at);
                     }
                 }
             }
             StmtKind::While { cond, body } => {
                 let top = self.here();
-                let exit = self.jump_if_false(cond)?;
-                self.cur().loops.push(Loop {
-                    breaks: vec![],
-                    continues: vec![],
-                });
+                let mut exit = Vec::new();
+                self.branch(cond, false, &mut exit)?;
+                self.new_loop();
                 self.block(body)?;
                 self.emit(Op::Jump(top), span);
                 let end = self.here();
-                self.patch(exit, end);
+                self.patch_all(exit, end);
                 self.close_loop(top, end);
             }
             StmtKind::For {
@@ -1369,29 +1563,21 @@ impl<'a> Compiler<'a> {
                 body,
             } => {
                 let it = self.ty(iter);
-                self.expr(iter)?;
-                let coll = self.new_slot()?;
-                self.emit(Op::Store(coll), span);
-                let i = self.new_slot()?;
-                self.emit(Op::Int(0), span);
-                self.emit(Op::Store(i), span);
+                let coll = self.new_local()?;
+                self.expr_to(iter, coll)?;
+                let i = self.new_local()?;
+                self.emit(Op::Int(i, 0), span);
+                self.push_scope();
                 if !matches!(it, Ty::Map(..)) {
                     // Arrays: one fused op per iteration; the index advances before the body.
-                    self.push_scope();
                     let x = self.declare(&item.text)?;
                     let top = self.here();
                     let exit = self.emit(Op::ForNext(coll, i, x, 0), span);
                     if let Some(idx) = index {
                         let s = self.declare(&idx.text)?;
-                        self.emit(Op::Load(i), span);
-                        self.emit(Op::Int(1), span);
-                        self.emit(Op::SubI, span);
-                        self.emit(Op::Store(s), span);
+                        self.emit(Op::AddIK(s, i, -1), span);
                     }
-                    self.cur().loops.push(Loop {
-                        breaks: vec![],
-                        continues: vec![],
-                    });
+                    self.new_loop();
                     self.block(body)?;
                     let cont = self.here();
                     self.emit(Op::Jump(top), span);
@@ -1401,47 +1587,22 @@ impl<'a> Compiler<'a> {
                     self.pop_scope();
                     return Ok(());
                 }
+                let n = self.new_local()?;
+                let t = self.temp()?;
+                self.emit(Op::Move(t, coll), span);
+                self.emit(Op::Builtin(Builtin::Len, n, t, 1), span);
                 let top = self.here();
-                self.emit(Op::Load(i), span);
-                self.emit(Op::Load(coll), span);
-                self.emit(Op::Builtin(Builtin::Len, 1), span);
-                self.emit(Op::Lt, span);
-                let exit = self.emit(Op::JumpIfFalse(0), span);
-                self.push_scope();
-                let is_map = matches!(it, Ty::Map(..));
+                let exit = self.emit(Op::BrCmpI(Cmp::Lt, i, n, 0), span);
                 if let Some(idx) = index {
-                    if is_map {
-                        self.emit(Op::Load(coll), span);
-                        self.emit(Op::Load(i), span);
-                        self.emit(Op::MapKeyAt, span);
-                    } else {
-                        self.emit(Op::Load(i), span);
-                    }
-                    let s = self.declare(&idx.text)?;
-                    self.emit(Op::Store(s), span);
+                    let k = self.declare(&idx.text)?;
+                    self.emit(Op::MapAt(false, k, coll, i), span);
                 }
-                self.emit(Op::Load(coll), span);
-                self.emit(Op::Load(i), span);
-                self.emit(
-                    match (is_map, index.is_some()) {
-                        (true, true) => Op::MapValueAt,
-                        (true, false) => Op::MapKeyAt,
-                        (false, _) => Op::Index,
-                    },
-                    span,
-                );
-                let s = self.declare(&item.text)?;
-                self.emit(Op::Store(s), span);
-                self.cur().loops.push(Loop {
-                    breaks: vec![],
-                    continues: vec![],
-                });
+                let x = self.declare(&item.text)?;
+                self.emit(Op::MapAt(index.is_some(), x, coll, i), span);
+                self.new_loop();
                 self.block(body)?;
                 let cont = self.here();
-                self.emit(Op::Load(i), span);
-                self.emit(Op::Int(1), span);
-                self.emit(Op::AddI, span);
-                self.emit(Op::Store(i), span);
+                self.emit(Op::AddIK(i, i, 1), span);
                 self.emit(Op::Jump(top), span);
                 let end = self.here();
                 self.patch(exit, end);
@@ -1467,19 +1628,25 @@ impl<'a> Compiler<'a> {
                     .push(j);
             }
             StmtKind::Return(v) => {
-                match v {
-                    Some(v) => self.expr(v)?,
+                let r = match v {
+                    Some(v) => self.operand(v, &[])?,
                     None => {
-                        self.emit(Op::Unit, span);
+                        let t = self.temp()?;
+                        self.emit(Op::Unit(t), span);
+                        t
                     }
-                }
-                self.emit(Op::Return, span);
+                };
+                self.emit(Op::Return(r), span);
             }
             StmtKind::Expr(e) => match &e.kind {
-                ExprKind::Match(subject, arms) => self.match_(subject, arms, true)?,
+                ExprKind::Match(subject, arms) => self.match_(subject, arms, None)?,
                 _ => {
-                    self.expr(e)?;
-                    self.emit(Op::Pop, span);
+                    let t = self.temp()?;
+                    self.expr_to(e, t)?;
+                    if self.ty(e) != Ty::Unit {
+                        // Drop the unused value now rather than when the register is reused.
+                        self.emit(Op::Unit(t), span);
+                    }
                 }
             },
             StmtKind::State { .. } | StmtKind::Next { .. } | StmtKind::Output(_) => {
@@ -1489,74 +1656,105 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
-    /// Emits a jump taken when `cond` is false; int comparisons of locals become one fused op.
-    fn jump_if_false(&mut self, cond: &Expr) -> CResult<usize> {
-        if let ExprKind::Binary(op, l, r) = &cond.kind {
-            let cmp = match op {
-                BinOp::Eq => Some(Cmp::Eq),
-                BinOp::Ne => Some(Cmp::Ne),
-                BinOp::Lt => Some(Cmp::Lt),
-                BinOp::Le => Some(Cmp::Le),
-                BinOp::Gt => Some(Cmp::Gt),
-                BinOp::Ge => Some(Cmp::Ge),
-                _ => None,
-            };
-            if let (Some(cmp), Ty::Int, Ty::Int) = (cmp, self.ty(l), self.ty(r)) {
-                if let Some(a) = self.plain_local(l)? {
-                    if let Some(b) = self.plain_local(r)? {
-                        return Ok(self.emit(Op::BrCmpLL(cmp, a, b, 0), cond.span));
-                    }
-                    if let Some(v) = self.int_known(r) {
-                        if let Ok(v) = i32::try_from(v) {
-                            return Ok(self.emit(Op::BrCmpLI(cmp, a, v, 0), cond.span));
-                        }
-                    }
-                }
-            }
-        }
-        self.expr(cond)?;
-        Ok(self.emit(Op::JumpIfFalse(0), cond.span))
+    /// Emits jumps taken when `cond` evaluates to `when`, appending them to `out` for
+    /// patching. `&&`, `||` and `!` become control flow, and comparisons fuse with the jump.
+    fn branch(&mut self, cond: &Expr, when: bool, out: &mut Vec<usize>) -> CResult<()> {
+        let m = self.mark();
+        self.branch_inner(cond, when, out)?;
+        self.release(m);
+        Ok(())
     }
 
-    fn plain_local(&mut self, e: &Expr) -> CResult<Option<u16>> {
-        match &e.kind {
-            ExprKind::Name(n) if self.cur().take.as_deref() != Some(n.text.as_str()) => {
-                self.local(&n.text)
+    fn branch_inner(&mut self, cond: &Expr, when: bool, out: &mut Vec<usize>) -> CResult<()> {
+        let span = cond.span;
+        match &cond.kind {
+            ExprKind::Unary(UnOp::Not, x) => return self.branch(x, !when, out),
+            ExprKind::Binary(op @ (BinOp::And | BinOp::Or), l, r) => {
+                // `a && b` is false as soon as a is; `a || b` is true as soon as a is.
+                let decides = *op == BinOp::Or;
+                if when == decides {
+                    self.branch(l, when, out)?;
+                    self.branch(r, when, out)?;
+                } else {
+                    let mut past = Vec::new();
+                    self.branch(l, !when, &mut past)?;
+                    self.branch(r, when, out)?;
+                    let at = self.here();
+                    self.patch_all(past, at);
+                }
+                return Ok(());
             }
-            _ => Ok(None),
+            ExprKind::Binary(op, l, r) => {
+                let cmp = match op {
+                    BinOp::Eq => Some(Cmp::Eq),
+                    BinOp::Ne => Some(Cmp::Ne),
+                    BinOp::Lt => Some(Cmp::Lt),
+                    BinOp::Le => Some(Cmp::Le),
+                    BinOp::Gt => Some(Cmp::Gt),
+                    BinOp::Ge => Some(Cmp::Ge),
+                    _ => None,
+                };
+                if let Some(cmp) = cmp {
+                    if (self.ty(l), self.ty(r)) == (Ty::Int, Ty::Int) {
+                        // Ints are totally ordered, so jumping on true is jumping on the
+                        // negated comparison being false.
+                        let c = if when { cmp.negate() } else { cmp };
+                        if let Some(k) = self.int_known(r).and_then(|v| i32::try_from(v).ok()) {
+                            let a = self.operand(l, &[])?;
+                            out.push(self.emit(Op::BrCmpIK(c, a, k, 0), span));
+                            return Ok(());
+                        }
+                        let a = self.operand(l, &[r])?;
+                        let b = self.operand(r, &[])?;
+                        out.push(self.emit(Op::BrCmpI(c, a, b, 0), span));
+                        return Ok(());
+                    }
+                    let a = self.operand(l, &[r])?;
+                    let b = self.operand(r, &[])?;
+                    out.push(self.emit(Op::BrCmp(cmp, when, a, b, 0), span));
+                    return Ok(());
+                }
+            }
+            ExprKind::Bool(b) => {
+                if *b == when {
+                    out.push(self.emit(Op::Jump(0), span));
+                }
+                return Ok(());
+            }
+            _ => {}
         }
+        let r = self.operand(cond, &[])?;
+        out.push(self.emit(Op::JumpIf(r, when, 0), span));
+        Ok(())
     }
 
     fn close_loop(&mut self, cont: u32, end: u32) {
         let l = self.cur().loops.pop().expect("loop");
-        for j in l.breaks {
-            self.patch(j, end);
-        }
-        for j in l.continues {
-            self.patch(j, cont);
+        self.patch_all(l.breaks, end);
+        self.patch_all(l.continues, cont);
+    }
+
+    fn arith(op: AssignOp, t: &Ty, d: Reg, a: Reg, b: Reg) -> Op {
+        let (int, float) = (*t == Ty::Int, *t == Ty::Float);
+        match op {
+            AssignOp::Add if int => Op::AddI(d, a, b),
+            AssignOp::Sub if int => Op::SubI(d, a, b),
+            AssignOp::Mul if int => Op::MulI(d, a, b),
+            AssignOp::Div if int => Op::DivI(d, a, b),
+            AssignOp::Rem if int => Op::RemI(d, a, b),
+            AssignOp::Add if float => Op::AddF(d, a, b),
+            AssignOp::Sub if float => Op::SubF(d, a, b),
+            AssignOp::Mul if float => Op::MulF(d, a, b),
+            AssignOp::Div if float => Op::DivF(d, a, b),
+            AssignOp::Add => Op::Arith(Arith::Add, d, a, b),
+            AssignOp::Sub => Op::Arith(Arith::Sub, d, a, b),
+            AssignOp::Mul => Op::Arith(Arith::Mul, d, a, b),
+            AssignOp::Div => Op::Arith(Arith::Div, d, a, b),
+            AssignOp::Rem | AssignOp::Set => Op::Arith(Arith::Rem, d, a, b),
         }
     }
 
     fn assign(&mut self, target: &Expr, op: AssignOp, value: &Expr, span: Span) -> CResult<()> {
-        let arith = |op: AssignOp, t: &Ty| -> Op {
-            let (int, float) = (*t == Ty::Int, *t == Ty::Float);
-            match op {
-                AssignOp::Add if int => Op::AddI,
-                AssignOp::Sub if int => Op::SubI,
-                AssignOp::Mul if int => Op::MulI,
-                AssignOp::Div if int => Op::DivI,
-                AssignOp::Rem if int => Op::RemI,
-                AssignOp::Add if float => Op::AddF,
-                AssignOp::Sub if float => Op::SubF,
-                AssignOp::Mul if float => Op::MulF,
-                AssignOp::Div if float => Op::DivF,
-                AssignOp::Add => Op::Arith(Arith::Add),
-                AssignOp::Sub => Op::Arith(Arith::Sub),
-                AssignOp::Mul => Op::Arith(Arith::Mul),
-                AssignOp::Div => Op::Arith(Arith::Div),
-                AssignOp::Rem | AssignOp::Set => Op::Arith(Arith::Rem),
-            }
-        };
         let tt = self.ty(target);
         if let ExprKind::Name(n) = &target.kind {
             let slot = self.local(&n.text)?.ok_or("internal: assign target")?;
@@ -1565,68 +1763,78 @@ impl<'a> Compiler<'a> {
                 if count_name(value, &n.text) == 1 {
                     self.cur().take = Some(n.text.clone());
                 }
-                self.expr(value)?;
+                let r = self.expr_to(value, slot);
                 self.cur().take = None;
-            } else {
-                // `x += 1` on an int local updates the slot directly.
-                let imm = match (self.int_known(value), op, &tt) {
-                    (Some(v), AssignOp::Add, Ty::Int) => i32::try_from(v).ok(),
-                    (Some(v), AssignOp::Sub, Ty::Int) => {
-                        i32::try_from(v).ok().and_then(|v| v.checked_neg())
-                    }
-                    _ => None,
-                };
-                if let Some(imm) = imm {
-                    self.emit(Op::AddLocalI(slot, imm), span);
-                    return Ok(());
-                }
-                self.emit(Op::Load(slot), span);
-                self.expr(value)?;
-                self.emit(arith(op, &tt), span);
+                return r;
             }
-            self.emit(Op::Store(slot), span);
+            // `x += 1` updates the register with the constant directly.
+            if let (Some(ar), Some(k)) = (
+                assign_arith(op),
+                self.imm(value, tt == Ty::Int, tt == Ty::Float),
+            ) {
+                self.emit(Self::imm_op(ar, slot, slot, k), span);
+                return Ok(());
+            }
+            let v = self.operand(value, &[])?;
+            self.emit(Self::arith(op, &tt, slot, slot, v), span);
             return Ok(());
         }
         let mut steps = Vec::new();
         let root = self.place(target, &mut steps)?;
-        let keys = self.place_keys(&steps)?;
-        if op == AssignOp::Set {
-            self.expr(value)?;
-        } else {
-            self.emit(Op::Load(root), span);
-            for (s, k) in steps.iter().zip(&keys) {
-                match (s, k) {
-                    (Step::Field(i), _) => {
-                        self.emit(Op::Field(*i), span);
+        // `x.f = v` and `x.f += v` write the field of the local in place.
+        if let [Step::Field(i)] = steps[..] {
+            if op == AssignOp::Set {
+                let v = self.operand(value, &[])?;
+                self.emit(Op::PutField(root, i, v), span);
+            } else {
+                let t = self.temp()?;
+                self.emit(Op::Field(t, root, i), span);
+                match (
+                    assign_arith(op),
+                    self.imm(value, tt == Ty::Int, tt == Ty::Float),
+                ) {
+                    (Some(ar), Some(k)) => {
+                        self.emit(Self::imm_op(ar, t, t, k), span);
                     }
-                    (Step::Index(_), Some(k)) => {
-                        self.emit(Op::Load(*k), span);
-                        self.emit(Op::Index, span);
+                    _ => {
+                        let v = self.operand(value, &[])?;
+                        self.emit(Self::arith(op, &tt, t, t, v), span);
                     }
-                    _ => {}
                 }
+                self.emit(Op::PutField(root, i, t), span);
             }
-            self.expr(value)?;
-            self.emit(arith(op, &tt), span);
+            return Ok(());
         }
-        let v = self.new_slot()?;
-        self.emit(Op::Store(v), span);
+        let keys = self.place_keys(&steps)?;
+        let v = if op == AssignOp::Set {
+            let t = self.temp()?;
+            self.expr_to(value, t)?;
+            t
+        } else {
+            let mut c = root;
+            for (s, k) in steps.iter().zip(&keys) {
+                let t = self.temp()?;
+                match (s, k) {
+                    (Step::Field(i), _) => self.emit(Op::Field(t, c, *i), span),
+                    (_, Some(k)) => self.emit(Op::Index(t, c, *k), span),
+                    _ => return Err("internal: place key".into()),
+                };
+                c = t;
+            }
+            let v = self.operand(value, &[])?;
+            self.emit(Self::arith(op, &tt, c, c, v), span);
+            c
+        };
         let (last, upper) = steps.split_last().ok_or("internal: empty place")?;
         let (last_key, upper_keys) = keys.split_last().ok_or("internal: empty place")?;
-        self.take_down(root, upper, upper_keys, span);
+        let chain = self.take_down(root, upper, upper_keys, span)?;
+        let parent = *chain.last().unwrap();
         match (last, last_key) {
-            (Step::Field(i), _) => {
-                self.emit(Op::Load(v), span);
-                self.emit(Op::PutField(*i), span);
-            }
-            (Step::Index(_), Some(k)) => {
-                self.emit(Op::Load(*k), span);
-                self.emit(Op::Load(v), span);
-                self.emit(Op::PutIndex, span);
-            }
+            (Step::Field(i), _) => self.emit(Op::PutField(parent, *i, v), span),
+            (Step::Index(_), Some(k)) => self.emit(Op::PutIndex(parent, *k, v), span),
             _ => return Err("internal: place key".into()),
-        }
-        self.put_up(root, upper, span);
+        };
+        self.put_up(upper, upper_keys, &chain, span);
         Ok(())
     }
 }
@@ -1772,17 +1980,119 @@ fn desc(ck: &Checker, ty: &Ty, gens: &[GenId]) -> TypeDesc {
     }
 }
 
+/// Whether evaluating `e` might change the local `name` in place: a mutating method call
+/// on it, or statements nested in a `match` arm.
+fn may_change(e: &Expr, name: &str) -> bool {
+    let mut changes = false;
+    walk_expr(e, &mut |x| match &x.kind {
+        ExprKind::Call(callee, _) => {
+            if let ExprKind::Field(base, m) = &callee.kind {
+                let mut root = &**base;
+                while let ExprKind::Field(b, _) | ExprKind::Index(b, _) = &root.kind {
+                    root = b;
+                }
+                let mutating = matches!(m.text.as_str(), "append" | "remove" | "int" | "float");
+                if mutating && matches!(&root.kind, ExprKind::Name(n) if n.text == name) {
+                    changes = true;
+                }
+            }
+        }
+        ExprKind::Match(_, arms) => {
+            if arms.iter().any(|a| matches!(a.body, ArmBody::Block(_))) {
+                changes = true;
+            }
+        }
+        _ => {}
+    });
+    changes
+}
+
+/// Rewrites every register operand of an op.
+fn map_regs(op: &mut Op, f: &dyn Fn(Reg) -> Reg) {
+    use Op::*;
+    match op {
+        Jump(_) => {}
+        Unit(a)
+        | Return(a)
+        | Bool(a, _)
+        | Int(a, _)
+        | Float(a, _)
+        | Const(a, _)
+        | JumpIf(a, _, _)
+        | BrCmpIK(_, a, _, _)
+        | BrTag(a, _, _) => *a = f(*a),
+        Move(a, b)
+        | Take(a, b)
+        | NegI(a, b)
+        | NegF(a, b)
+        | Neg(a, b)
+        | Not(a, b)
+        | Append(a, b)
+        | AddIK(a, b, _)
+        | ArithIK(_, a, b, _)
+        | ArithFK(_, a, b, _)
+        | Field(a, b, _)
+        | VField(a, b, _)
+        | BField(a, b, _)
+        | TakeField(a, b, _)
+        | TryOr(a, b, _)
+        | BrCmpI(_, a, b, _)
+        | BrCmp(_, _, a, b, _)
+        | PutField(a, _, b)
+        | Array(a, b, _)
+        | Map(a, b, _)
+        | Record(_, a, b, _)
+        | Variant(_, _, a, b, _)
+        | Tuple(a, b, _)
+        | Call(_, a, b, _)
+        | Closure(_, a, b, _)
+        | Builtin(_, a, b, _) => {
+            *a = f(*a);
+            *b = f(*b);
+        }
+        AddI(a, b, c)
+        | SubI(a, b, c)
+        | MulI(a, b, c)
+        | DivI(a, b, c)
+        | RemI(a, b, c)
+        | AddF(a, b, c)
+        | SubF(a, b, c)
+        | MulF(a, b, c)
+        | DivF(a, b, c)
+        | Arith(_, a, b, c)
+        | Compare(_, a, b, c)
+        | Index(a, b, c)
+        | TakeIndex(a, b, c)
+        | PutIndex(a, b, c)
+        | MapAt(_, a, b, c)
+        | ForNext(a, b, c, _)
+        | CallValue(a, b, c, _)
+        | Method(_, a, b, c, _)
+        | MethodMut(_, a, b, c, _) => {
+            *a = f(*a);
+            *b = f(*b);
+            *c = f(*c);
+        }
+        P3(_, a, b, c, d) => {
+            *a = f(*a);
+            *b = f(*b);
+            *c = f(*c);
+            *d = f(*d);
+        }
+    }
+}
+
 /// The jump target of an op, if it has one.
 fn target_of(op: &Op) -> Option<u32> {
     match *op {
         Op::Jump(t)
-        | Op::JumpIfFalse(t)
-        | Op::JumpIfTrue(t)
-        | Op::TryOr(t)
-        | Op::BrCmpLL(_, _, _, t)
-        | Op::BrCmpLI(_, _, _, t)
+        | Op::JumpIf(_, _, t)
+        | Op::BrCmp(_, _, _, _, t)
+        | Op::BrCmpI(_, _, _, t)
+        | Op::BrCmpIK(_, _, _, t)
+        | Op::BrTag(_, _, t)
         | Op::ForNext(_, _, _, t)
-        | Op::BrTagL(_, _, t) => Some(t),
+        | Op::TryOr(_, _, t) => Some(t),
         _ => None,
     }
 }
@@ -1790,13 +2100,13 @@ fn target_of(op: &Op) -> Option<u32> {
 fn with_target(op: Op, t: u32) -> Op {
     match op {
         Op::Jump(_) => Op::Jump(t),
-        Op::JumpIfFalse(_) => Op::JumpIfFalse(t),
-        Op::JumpIfTrue(_) => Op::JumpIfTrue(t),
-        Op::TryOr(_) => Op::TryOr(t),
-        Op::BrCmpLL(c, a, b, _) => Op::BrCmpLL(c, a, b, t),
-        Op::BrCmpLI(c, a, v, _) => Op::BrCmpLI(c, a, v, t),
+        Op::JumpIf(r, w, _) => Op::JumpIf(r, w, t),
+        Op::BrCmp(c, w, a, b, _) => Op::BrCmp(c, w, a, b, t),
+        Op::BrCmpI(c, a, b, _) => Op::BrCmpI(c, a, b, t),
+        Op::BrCmpIK(c, a, k, _) => Op::BrCmpIK(c, a, k, t),
+        Op::BrTag(s, tag, _) => Op::BrTag(s, tag, t),
         Op::ForNext(a, i, x, _) => Op::ForNext(a, i, x, t),
-        Op::BrTagL(s, tag, _) => Op::BrTagL(s, tag, t),
+        Op::TryOr(d, r, _) => Op::TryOr(d, r, t),
         other => other,
     }
 }
@@ -1816,10 +2126,20 @@ fn thread_jumps(code: &mut [Op]) {
                 _ => break,
             }
         }
-        code[at] = if jump && code.get(t as usize) == Some(&Op::Return) {
-            Op::Return
-        } else {
-            with_target(code[at], t)
+        code[at] = match code.get(t as usize) {
+            Some(Op::Return(r)) if jump => Op::Return(*r),
+            _ => with_target(code[at], t),
         };
+    }
+}
+
+fn assign_arith(op: AssignOp) -> Option<Arith> {
+    match op {
+        AssignOp::Add => Some(Arith::Add),
+        AssignOp::Sub => Some(Arith::Sub),
+        AssignOp::Mul => Some(Arith::Mul),
+        AssignOp::Div => Some(Arith::Div),
+        AssignOp::Rem => Some(Arith::Rem),
+        AssignOp::Set => None,
     }
 }
