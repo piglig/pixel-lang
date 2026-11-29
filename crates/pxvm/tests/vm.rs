@@ -640,3 +640,14 @@ fn Sum() -> int {\n    var i = 0\n    var total = 0\n    while i < Count {\n    
     let mut w = World::new(program.clone(), "main.pxl", "T", 42, BTreeMap::new()).unwrap();
     assert_eq!(program.show(&w.step_idle().unwrap()), "42");
 }
+
+#[test]
+fn cached_entity_lists_never_go_stale_or_alias() {
+    let decls = "fn Make() -> Space[int, bool] {\n    var s = Space::[int, bool]()\n    s = s.insert(\"a\", Point3{x: 0.0, y: 0.0, z: 0.0}, 1)\n    s = s.insert(\"b\", Point3{x: 1.0, y: 0.0, z: 0.0}, 2)\n    return s\n}\n\
+fn Show(xs: [Entity[int]]) -> string {\n    var out = \"\"\n    for e in xs { out = out + e.id.key + string(e.position.x) + \"=\" + string(e.payload) + \" \" }\n    return out\n}\n\
+fn Run() -> string {\n    let s = Make()\n    let before = s.entities()\n    var t = s\n    t = t.move(before[0].id, Point3{x: 5.0, y: 0.0, z: 0.0}).setPayload(before[1].id, 9)\n    var grown = s.entities()\n    grown.append(grown[0])\n    let u = t.remove(before[0].id)\n    return Show(before) + \"| \" + Show(s.entities()) + \"| \" + Show(t.entities()) + \"| \" + Show(u.entities()) + \"| \" + string(len(grown))\n}";
+    assert_eq!(
+        run(decls, "string", "Run()"),
+        "\"a0.0=1 b1.0=2 | a0.0=1 b1.0=2 | a5.0=1 b1.0=9 | b1.0=9 | 3\""
+    );
+}

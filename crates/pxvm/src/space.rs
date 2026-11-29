@@ -21,6 +21,9 @@ pub struct Space {
     /// A grid over entity positions, built by the first neighbour query of a snapshot and
     /// dropped whenever a position changes.
     index: RefCell<Option<Grid>>,
+    /// The `entities()` array of this snapshot, built on first use and dropped whenever an
+    /// entity changes, so repeated calls in one tick share one array.
+    listing: RefCell<Option<Rc<Vec<Value>>>>,
 }
 
 impl Clone for Space {
@@ -30,6 +33,7 @@ impl Clone for Space {
             entities: self.entities.clone(),
             links: self.links.clone(),
             index: RefCell::new(None),
+            listing: RefCell::new(None),
         }
     }
 }
@@ -38,6 +42,9 @@ impl Clone for Space {
 struct Grid {
     cell: f64,
     cells: HashMap<(i64, i64, i64), Vec<u32>>,
+    /// The lowest and highest occupied cell on each axis; a flat world searches 9 cells.
+    lo: (i64, i64, i64),
+    hi: (i64, i64, i64),
 }
 
 fn cell_of(p: &P3, cell: f64) -> (i64, i64, i64) {
@@ -88,6 +95,7 @@ impl Space {
 
     pub fn insert(&mut self, key: Rc<str>, at: P3, payload: Value) -> R<()> {
         self.index.get_mut().take();
+        self.listing.get_mut().take();
         check_key(&key)?;
         if self.entities.contains_key(&key) {
             return Err(format!("entity {key:?} already exists"));
@@ -98,11 +106,13 @@ impl Space {
 
     pub fn move_to(&mut self, id: &str, at: P3) -> R<()> {
         self.index.get_mut().take();
+        self.listing.get_mut().take();
         self.entity_mut(id)?.0 = at;
         Ok(())
     }
 
     pub fn set_payload(&mut self, id: &str, payload: Value) -> R<()> {
+        self.listing.get_mut().take();
         self.entity_mut(id)?.1 = payload;
         Ok(())
     }
@@ -118,6 +128,7 @@ impl Space {
                 "entity {id:?} still has links; disconnect them first"
             ));
         }
+        self.listing.get_mut().take();
         self.index.get_mut().take();
         self.entities.shift_remove(id);
         Ok(())
@@ -167,6 +178,16 @@ impl Space {
         })))
     }
 
+    /// The entity at a position in insertion order, as a value.
+    fn value_at(&self, i: usize) -> Value {
+        let (key, (position, payload)) = self.entities.get_index(i).expect("index in range");
+        Value::Entity(Rc::new(EntityVal {
+            id: key.clone(),
+            position: *position,
+            payload: payload.clone(),
+        }))
+    }
+
     pub fn link_value(&self, id: &str) -> Option<Value> {
         let (key, l) = self.links.get_key_value(id)?;
         Some(Value::Link(Rc::new(LinkVal {
@@ -177,11 +198,24 @@ impl Space {
         })))
     }
 
-    pub fn entities_array(&self) -> Vec<Value> {
-        self.entities
-            .keys()
-            .filter_map(|k| self.entity_value(k))
-            .collect()
+    pub fn entities_array(&self) -> Rc<Vec<Value>> {
+        self.listing
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                Rc::new(
+                    self.entities
+                        .iter()
+                        .map(|(key, (position, payload))| {
+                            Value::Entity(Rc::new(EntityVal {
+                                id: key.clone(),
+                                position: *position,
+                                payload: payload.clone(),
+                            }))
+                        })
+                        .collect(),
+                )
+            })
+            .clone()
     }
 
     pub fn links_where(&self, keep: impl Fn(&Link) -> bool) -> Vec<Value> {
@@ -197,14 +231,18 @@ impl Space {
         if !radius.is_finite() || radius < 0.0 {
             return Err("radius must be finite and not negative".into());
         }
-        let (origin, _) = *self.entity(id)?;
+        let (me, _, &(origin, _)) = self
+            .entities
+            .get_full(id)
+            .ok_or_else(|| format!("no entity {id:?} in this snapshot"))?;
         let r2 = radius * radius;
         if self.entities.len() < INDEX_FROM || radius == 0.0 {
             return Ok(self
                 .entities
                 .iter()
-                .filter(|(k, (p, _))| &***k != id && dist2(&origin, p) <= r2)
-                .filter_map(|(k, _)| self.entity_value(k))
+                .enumerate()
+                .filter(|(i, (_, (p, _)))| *i != me && dist2(&origin, p) <= r2)
+                .map(|(i, _)| self.value_at(i))
                 .collect());
         }
         // Cells a little wider than the radius: every neighbour is then in the 27 cells
@@ -216,30 +254,35 @@ impl Space {
             .is_some_and(|g| g.cell >= wanted && g.cell <= wanted * 4.0)
         {
             let mut cells: HashMap<(i64, i64, i64), Vec<u32>> = HashMap::new();
+            let (mut lo, mut hi) = (
+                (i64::MAX, i64::MAX, i64::MAX),
+                (i64::MIN, i64::MIN, i64::MIN),
+            );
             for (i, (_, (p, _))) in self.entities.iter().enumerate() {
-                cells.entry(cell_of(p, wanted)).or_default().push(i as u32);
+                let c = cell_of(p, wanted);
+                lo = (lo.0.min(c.0), lo.1.min(c.1), lo.2.min(c.2));
+                hi = (hi.0.max(c.0), hi.1.max(c.1), hi.2.max(c.2));
+                cells.entry(c).or_default().push(i as u32);
             }
             *index = Some(Grid {
                 cell: wanted,
                 cells,
+                lo,
+                hi,
             });
         }
         let grid = index.as_ref().expect("built above");
         let (cx, cy, cz) = cell_of(&origin, grid.cell);
-        let me = self.entities.get_index_of(id);
+        // The origin is in the grid, so each range holds at least its own cell.
+        let span =
+            |c: i64, lo: i64, hi: i64| c.saturating_sub(1).max(lo)..=c.saturating_add(1).min(hi);
         let mut hits: Vec<u32> = Vec::new();
-        for dx in -1..=1i64 {
-            for dy in -1..=1i64 {
-                for dz in -1..=1i64 {
-                    let key = (
-                        cx.saturating_add(dx),
-                        cy.saturating_add(dy),
-                        cz.saturating_add(dz),
-                    );
-                    if let Some(list) = grid.cells.get(&key) {
+        for x in span(cx, grid.lo.0, grid.hi.0) {
+            for y in span(cy, grid.lo.1, grid.hi.1) {
+                for z in span(cz, grid.lo.2, grid.hi.2) {
+                    if let Some(list) = grid.cells.get(&(x, y, z)) {
                         hits.extend(list.iter().filter(|&&i| {
-                            Some(i as usize) != me
-                                && dist2(&origin, &self.entities[i as usize].0) <= r2
+                            i as usize != me && dist2(&origin, &self.entities[i as usize].0) <= r2
                         }));
                     }
                 }
@@ -250,11 +293,7 @@ impl Space {
         hits.dedup();
         Ok(hits
             .into_iter()
-            .filter_map(|i| {
-                self.entities
-                    .get_index(i as usize)
-                    .and_then(|(k, _)| self.entity_value(k))
-            })
+            .map(|i| self.value_at(i as usize))
             .collect())
     }
 }

@@ -4,9 +4,13 @@ use std::rc::Rc;
 use std::time::Instant;
 
 fn bench(name: &str, src: &str, ticks: usize) {
+    bench_flow(name, src, "B", ticks)
+}
+
+fn bench_flow(name: &str, src: &str, flow: &str, ticks: usize) {
     let files = BTreeMap::from([("main.pxl".to_string(), src.to_string())]);
     let program = Rc::new(pxvm::build(&files).unwrap_or_else(|e| panic!("{e}")));
-    let mut w = pxvm::World::new(program.clone(), "main.pxl", "B", 1, BTreeMap::new()).unwrap();
+    let mut w = pxvm::World::new(program.clone(), "main.pxl", flow, 11, BTreeMap::new()).unwrap();
     w.budget = u64::MAX;
     let start = Instant::now();
     let mut out = String::new();
@@ -32,4 +36,10 @@ fn main() {
     bench("2000 fish x 100 ticks, move", &pond(2000), 100);
     bench("300 fish x 10 ticks, neighbors", "record Fish { v: Vec3 }\nfn Make(n: int) -> Space[Fish, bool] {\n var r = Rng(1)\n var s = Space::[Fish, bool]()\n for i in range(0, n) { s = s.insert(\"f\" + string(i), Point3{x: r.float() * 100.0, y: 0.0, z: r.float() * 100.0}, Fish{v: Vec3{x: 0.0, y: 0.0, z: 0.0}}) }\n return s\n}\nflow B() step() -> int {\n state pond = Make(300)\n var total = 0\n for f in pond.entities() { total += len(pond.neighbors(f.id, 10.0)) }\n output total\n}", 10);
     bench("3000 fish x 3 ticks, neighbors", &"record Fish { v: Vec3 }\nfn Make(n: int) -> Space[Fish, bool] {\n var r = Rng(1)\n var s = Space::[Fish, bool]()\n for i in range(0, n) { s = s.insert(\"f\" + string(i), Point3{x: r.float() * 100.0, y: 0.0, z: r.float() * 100.0}, Fish{v: Vec3{x: 0.0, y: 0.0, z: 0.0}}) }\n return s\n}\nflow B() step() -> int {\n state pond = Make(300)\n var total = 0\n for f in pond.entities() { total += len(pond.neighbors(f.id, 10.0)) }\n output total\n}".replace("Make(300)", "Make(3000)").replace("100.0", "300.0"), 3);
+    let eco = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/ecosystem/src/main.pxl"
+    ))
+    .unwrap();
+    bench_flow("ecosystem example, 1000 ticks", &eco, "Pool", 1000);
 }

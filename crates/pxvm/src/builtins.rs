@@ -252,7 +252,7 @@ pub fn method(m: Method, recv: Value, args: &[Value]) -> R<Value> {
                 let id = key(&a[0])?;
                 Value::Array(Rc::new(space.links_where(|l| l.target == id)))
             }
-            Entities => Value::Array(Rc::new(space.entities_array())),
+            Entities => Value::Array(space.entities_array()),
             Links => Value::Array(Rc::new(space.links_where(|_| true))),
             Size => Value::Int(space.entities.len() as i64),
             LinkCount => Value::Int(space.links.len() as i64),
