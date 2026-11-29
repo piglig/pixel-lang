@@ -61,7 +61,7 @@ enum Tree[T] { Leaf, Node(value: T, children: [Tree[T]]) }
 ```pixellang
 let x = 1                    // 只读
 var total: int = 0           // 可变
-total += x                   // 复合赋值：+= -= *= /= %=
+total += x                   // 复合赋值：+= -= *= /= %=；向量也可以：p += v、v *= 2.0
 items[0] = 5                 // 元素与字段的原地更新只作用于本地副本
 if a { ... } else if b { ... } else { ... }
 while cond { ... }

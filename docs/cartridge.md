@@ -42,7 +42,7 @@
 
 | 分段 | 内容 |
 | --- | --- |
-| `MANI` | 规范 JSON（键按字典序，无空白，不允许未知键）：`title`、`author`、`entry`、`language`、`seed`、`tickRate`、`flow`、`view`（可选）、`cover {tick, color}` |
+| `MANI` | 规范 JSON（键按字典序，无空白，不允许未知键）：`title`、`author`、`entry`、`language`、`seed`、`tickRate`、`flow`、`view`（可选）、`cover {tick, color}`。项目里的 `cartridge.json` 只有 `title` 和 `flow` 必填，其余取默认值：`author` 为空、`entry` 为 `main.pxl`、`language` 为当前版本、`seed` 为 0、`tickRate` 为 20、`cover` 为 `{"tick": 60, "color": "#000000"}`；打包后的清单总是写出全部字段 |
 | `SRC_` | 归档，只含 `.pxl` 文件，UTF-8，必须包含 `entry` |
 | `INPT` | 归档，初始化阶段可读的只读数据；为空时整段省略 |
 | `SPRT` | 精灵图：`u16 宽 | u16 高 | u16 调色板颜色数（1–256） | 颜色数×RGBA | 宽×高 个索引 | u16 精灵数 | 每个精灵：u8 名字长度、名字、u16 x、y、w、h`。边长 1–256，最多 256 个精灵，名字 1–32 个 `A–Z a–z 0–9 _ -` 字符并按字节严格升序，矩形必须落在图内。项目里写成 `sprites.png` 加 `sprites.json`（`{"名字": [x, y, w, h]}`），打包时按首次出现的顺序量化到调色板 |

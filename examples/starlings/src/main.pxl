@@ -1,0 +1,154 @@
+import "std/view.pxl" as v
+import "std/collections.pxl" as c
+
+// A murmuration in three dimensions. Each starling steers by what it sees within
+// Sight: toward the others, along with them, and away from any that come too close.
+// The flock keeps inside a soft box above the ground, and the camera circles it.
+
+const Birds = 140
+const Sight = 7.0
+const Personal = 2.2
+const Edge = 30.0
+const Floor = 6.0
+const Ceiling = 34.0
+const MinSpeed = 0.35
+const MaxSpeed = 0.75
+
+record Bird { velocity: Vec3 }
+
+// A startle sends every bird away from the given point.
+enum Event { Startle(x: float, y: float, z: float) }
+
+fn Toward(v: Vec3, speed: float) -> Vec3 {
+    let len = v.length()
+    if len < 0.000001 { return Vec3{x: speed, y: 0.0, z: 0.0} }
+    return v * (speed / len)
+}
+
+fn Hatch() -> Space[Bird, bool] {
+    var sky: Space[Bird, bool] = Space()
+    for i in range(0, Birds) {
+        let at = Point3{x: random() * 20.0 - 10.0, y: 14.0 + random() * 10.0, z: random() * 20.0 - 10.0}
+        let heading = Vec3{x: random() - 0.5, y: (random() - 0.5) * 0.2, z: random() - 0.5}
+        sky = sky.insert("bird-" + string(i), at, Bird{velocity: Toward(heading, 0.5)})
+    }
+    return sky
+}
+
+// Pushes back from the walls of the box, harder the further a bird has strayed.
+fn Walls(p: Point3) -> Vec3 {
+    var push = Vec3{x: 0.0, y: 0.0, z: 0.0}
+    if p.x < -Edge { push = push with {x: (-Edge - p.x) * 0.02} }
+    if p.x > Edge { push = push with {x: (Edge - p.x) * 0.02} }
+    if p.z < -Edge { push = push with {z: (-Edge - p.z) * 0.02} }
+    if p.z > Edge { push = push with {z: (Edge - p.z) * 0.02} }
+    if p.y < Floor { push = push with {y: (Floor - p.y) * 0.03} }
+    if p.y > Ceiling { push = push with {y: (Ceiling - p.y) * 0.03} }
+    return push
+}
+
+// The point the flock loosely follows: a slow loop above the field.
+fn Lure(t: int) -> Point3 {
+    let a = float(t) * 0.012
+    return Point3{x: cos(a) * 16.0, y: 20.0 + sin(a * 2.3) * 8.0, z: sin(a) * 16.0}
+}
+
+fn Steer(sky: Space[Bird, bool], bird: Entity[Bird], lure: Point3) -> Vec3 {
+    let near = sky.neighbors(bird.id, Sight)
+    var velocity = bird.payload.velocity
+    if len(near) > 0 {
+        var center = Vec3{x: 0.0, y: 0.0, z: 0.0}
+        var heading = Vec3{x: 0.0, y: 0.0, z: 0.0}
+        var apart = Vec3{x: 0.0, y: 0.0, z: 0.0}
+        for other in near {
+            let offset = other.position - bird.position
+            center += offset
+            heading += other.payload.velocity
+            let d = offset.length()
+            if d < Personal && d > 0.000001 { apart -= offset * ((Personal - d) / d) }
+        }
+        let n = float(len(near))
+        velocity += center / n * 0.004 + (heading / n - velocity) * 0.05 + apart * 0.09
+    }
+    velocity += Walls(bird.position) + (lure - bird.position) * 0.0012
+    return Toward(velocity, clamp(velocity.length(), MinSpeed, MaxSpeed))
+}
+
+fn Scatter(sky: Space[Bird, bool], from: Point3) -> Space[Bird, bool] {
+    var out = sky
+    for bird in sky.entities() {
+        let away = bird.position - from
+        let kick = Toward(away, 2.0 * MaxSpeed / (1.0 + away.length() * 0.1))
+        out = out.setPayload(bird.id, Bird{velocity: bird.payload.velocity + kick})
+    }
+    return out
+}
+
+// The output is the height of the flock's center.
+export flow Flock(event: Option[Event]) -> float {
+    state sky = Hatch()
+    state turn = 0
+    turn += 1
+    match event {
+        .Some(.Startle(x, y, z)) => { sky = Scatter(sky, Point3{x, y, z}) },
+        .None => {}
+    }
+    let before = sky
+    let lure = Lure(tick)
+    for bird in before.entities() {
+        let velocity = Steer(before, bird, lure)
+        sky = sky.move(bird.id, bird.position + velocity).setPayload(bird.id, Bird{velocity})
+    }
+    output Center(sky).y
+}
+
+fn Center(sky: Space[Bird, bool]) -> Point3 {
+    let sum = c.Fold(sky.entities(), Vec3{x: 0.0, y: 0.0, z: 0.0}, fn(acc, e) = acc + (e.position - Origin()))
+    return Origin() + sum / float(sky.size())
+}
+
+fn Origin() -> Point3 = Point3{x: 0.0, y: 0.0, z: 0.0}
+
+// A grid on the ground gives the eye something to measure depth against.
+fn Ground() -> [v.Mark] {
+    var lines: [v.Mark] = []
+    let style = v.Style{fill: v.Rgb(70, 90, 110), opacity: 0.5}
+    for i in range(0, 7) {
+        let t = -Edge + float(i) * (Edge / 3.0)
+        lines.append(v.Mark{key: "grid-x" + string(i), at: Point3{x: t, y: 0.0, z: -Edge}, shape: .Line(Point3{x: t, y: 0.0, z: Edge}, 0.15), style})
+        lines.append(v.Mark{key: "grid-z" + string(i), at: Point3{x: -Edge, y: 0.0, z: t}, shape: .Line(Point3{x: Edge, y: 0.0, z: t}, 0.15), style})
+    }
+    return lines
+}
+
+fn Draw(e: Entity[Bird]) -> [v.Mark] {
+    let h = clamp((e.position.y - Floor) / (Ceiling - Floor), 0.0, 1.0)
+    return [
+        v.Mark{
+            key: e.id.key,
+            at: e.position,
+            heading: .Some(e.payload.velocity),
+            shape: .Capsule(0.25, 0.9),
+            style: v.Flat(v.Hsl(210.0 + h * 40.0, 0.5, 0.75 - h * 0.35))
+        },
+        v.Mark{
+            key: e.id.key + "-shadow",
+            at: Point3{x: e.position.x, y: 0.0, z: e.position.z},
+            shape: .Dot(0.3),
+            style: v.Style{fill: v.Rgb(10, 14, 20), opacity: 0.35}
+        }
+    ]
+}
+
+export view FlockView(s: Flock.State, height: Flock.Output) -> v.Scene {
+    var marks = Ground()
+    for e in s.sky.entities() {
+        for m in Draw(e) { marks.append(m) }
+    }
+    return v.Scene{
+        camera: .Orbit(Point3{x: 0.0, y: 14.0, z: 0.0}, 70.0, float(s.turn) * 0.3, 18.0),
+        background: v.Rgb(27, 36, 51),
+        marks,
+        labels: [v.Label{text: "starlings " + string(s.sky.size()) + "  height " + string(round(height))}]
+    }
+}

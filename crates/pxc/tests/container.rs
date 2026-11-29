@@ -261,12 +261,28 @@ fn manifest_rules() {
         "manifest.cover"
     );
     let unknown = br##"{"title":"t","entry":"a.pxl","language":"0.2","seed":1,"tickRate":1,"flow":"F","cover":{"tick":0,"color":"#000000"},"extra":1}"##;
-    assert_eq!(Manifest::parse(unknown).unwrap_err().code, "manifest.json");
+    assert_eq!(
+        Manifest::parse(unknown).unwrap_err().code,
+        "manifest.syntax"
+    );
     let deep = "[".repeat(100) + &"]".repeat(100);
     assert_eq!(
         Manifest::parse(deep.as_bytes()).unwrap_err().code,
         "manifest.depth"
     );
+    // A project file may name only the title and the flow; the rest has defaults, and the
+    // packed bytes still spell out every field.
+    let short = Manifest::parse(br#"{"title":"t","flow":"F"}"#).unwrap();
+    assert_eq!(
+        (short.entry.as_str(), short.seed, short.tick_rate),
+        ("main.pxl", 0, 20)
+    );
+    assert_eq!(short.language, pxc::manifest::LANGUAGE);
+    let packed = short.encode().unwrap();
+    assert_eq!(Manifest::decode(&packed).unwrap(), short);
+    assert!(String::from_utf8(packed)
+        .unwrap()
+        .contains(r##""cover":{"color":"#000000","tick":60}"##));
 }
 
 #[test]
@@ -619,7 +635,7 @@ fn mutated_section_contents_never_panic() {
     // The parsers themselves were exercised, not just the integrity checks in front of them.
     for expected in [
         "archive.truncated",
-        "manifest.json",
+        "manifest.syntax",
         "sprites.palette",
         "signature.key",
         "ok",

@@ -1619,8 +1619,36 @@ impl<'c> Body<'c> {
                     self.ck
                         .error("type.assign", target.span, format!("cannot assign: {why}"));
                 }
+                let ts = self.shallow(&tt);
+                if *op != AssignOp::Set && matches!(ts, Ty::Point3 | Ty::Vec3) {
+                    // Same rules as the binary operators: `p += v`, `v -= w`, `v *= 2.0`.
+                    let vt = self.expr(value, None);
+                    let vs = self.shallow(&vt);
+                    let ok = matches!(
+                        (op, &ts, &vs),
+                        (AssignOp::Add | AssignOp::Sub, _, Ty::Vec3)
+                            | (AssignOp::Mul | AssignOp::Div, Ty::Vec3, Ty::Float)
+                            | (_, _, Ty::Error)
+                    );
+                    if !ok {
+                        let (a, b) = (self.ck.decls.show(&ts), self.ck.decls.show(&vs));
+                        let sym = match op {
+                            AssignOp::Add => "+=",
+                            AssignOp::Sub => "-=",
+                            AssignOp::Mul => "*=",
+                            AssignOp::Div => "/=",
+                            _ => "%=",
+                        };
+                        self.ck.error(
+                            "type.operator",
+                            s.span,
+                            format!("{a} {sym} {b} is not defined"),
+                        );
+                    }
+                    return false;
+                }
                 self.expect(value, &tt);
-                match (op, self.shallow(&tt)) {
+                match (op, ts) {
                     (AssignOp::Set, _) | (AssignOp::Add, Ty::Str) => {}
                     (AssignOp::Rem, t) if t != Ty::Int && t != Ty::Error => {
                         self.ck

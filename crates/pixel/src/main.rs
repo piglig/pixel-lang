@@ -252,40 +252,43 @@ fn run_world(
     if scene && m.view.is_none() {
         return Err(Failure::Other("the manifest names no view".into()));
     }
+    // Output is buffered, and a closed pipe (`pixel run … | head`) silences it
+    // instead of panicking; the run itself still finishes, so `--record` is written.
+    let mut stdout = Output::new();
     let mut world = pxweb::host::new_world(&program, &cart).map_err(fail)?;
     for _ in 0..ticks {
         let tick = world.tick();
         let args = pxweb::host::args_for(&flow, &events, tick).map_err(fail)?;
         if !scene && events.contains_key(&tick) {
-            println!(
+            stdout.line(format_args!(
                 "event {tick}: {}",
                 pxvm::literal::print_args(&program, &args)
-            );
+            ));
         }
         let out = world
             .step(args)
             .map_err(|f| Failure::Other(f.render(&program)))?;
         for line in world.take_log() {
-            println!("log  {line}");
+            stdout.line(format_args!("log  {line}"));
         }
         if !scene {
-            println!("tick {tick}: {}", program.show(&out));
+            stdout.line(format_args!("tick {tick}: {}", program.show(&out)));
         }
     }
     if let (true, Some(view)) = (scene, &m.view) {
         let s = world
             .view(&m.entry, view)
             .map_err(|f| Failure::Other(f.render(&program)))?;
-        println!("{}", program.show(&s));
+        stdout.line(format_args!("{}", program.show(&s)));
     }
     if let Some(out) = record {
         let r = pxweb::host::record(&program, &cart, &events, ticks as i64).map_err(fail)?;
         write_new(out, r.to_text().as_bytes())?;
-        println!(
+        stdout.line(format_args!(
             "recorded {ticks} ticks with {} event(s) to {}",
             r.events.len(),
             out.display()
-        );
+        ));
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -822,4 +825,35 @@ fn gallery(paths: &[String], out: &Path) -> Result<ExitCode, Failure> {
         html.len() / 1024
     );
     Ok(ExitCode::SUCCESS)
+}
+
+/// Buffered standard output that goes quiet once the reader has gone away.
+struct Output {
+    out: Option<std::io::BufWriter<std::io::StdoutLock<'static>>>,
+}
+
+impl Output {
+    fn new() -> Self {
+        Output {
+            out: Some(std::io::BufWriter::new(std::io::stdout().lock())),
+        }
+    }
+
+    fn line(&mut self, args: std::fmt::Arguments) {
+        use std::io::Write;
+        if let Some(w) = &mut self.out {
+            if writeln!(w, "{args}").is_err() {
+                self.out = None;
+            }
+        }
+    }
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        use std::io::Write;
+        if let Some(w) = &mut self.out {
+            let _ = w.flush();
+        }
+    }
 }

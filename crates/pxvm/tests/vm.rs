@@ -491,6 +491,34 @@ fn neighbors_follow_the_visitor() {
 }
 
 #[test]
+fn starlings_stay_aloft() {
+    let mut w = example_world("starlings", "Flock");
+    for out in outputs(&mut w, 300) {
+        let height: f64 = out.parse().unwrap();
+        assert!((2.0..=40.0).contains(&height), "flock center at {height}");
+    }
+    let view = w.view("main.pxl", "FlockView").unwrap();
+    let scene = w.program().show(&view);
+    assert!(
+        scene.starts_with("Scene{camera: Orbit(Point3{x: 0.0, y: 14.0, z: 0.0}, 70.0, 90.0, 18.0)"),
+        "{scene}"
+    );
+}
+
+#[test]
+fn fireflies_fall_into_step() {
+    let mut w = example_world("fireflies", "Meadow");
+    let flashes: Vec<usize> = outputs(&mut w, 1000)
+        .iter()
+        .map(|o| o.parse().unwrap())
+        .collect();
+    let early = flashes[..100].iter().max().unwrap();
+    let late = flashes[900..].iter().max().unwrap();
+    assert!(*early < 30, "already in step: {early}");
+    assert_eq!(*late, 60);
+}
+
+#[test]
 fn orders_expire_at_tick_60() {
     let mut w = example_world("orders", "Order");
     let outs = outputs(&mut w, 62);
@@ -735,5 +763,20 @@ fn Run() -> string {\n    var ok = false\n    ok = Id(true) && ok\n    var any =
     assert_eq!(
         run(decls, "string", "Run()"),
         "\"falsetrue 11p 331 27 4 29 3-1\""
+    );
+}
+
+#[test]
+fn compound_assignment_on_vectors() {
+    let src = "flow T() -> Point3 {\n state p = Point3{x: 1.0, y: 0.0, z: 0.0}\n var v = Vec3{x: 1.0, y: 2.0, z: 3.0}\n v *= 2.0\n v -= Vec3{x: 0.0, y: 1.0, z: 0.0}\n p += v\n output p\n}";
+    let program = Rc::new(pxvm::build(&files(src)).unwrap());
+    let mut w = World::new(program.clone(), "main.pxl", "T", 0, BTreeMap::new()).unwrap();
+    assert_eq!(
+        program.show(&w.step_idle().unwrap()),
+        "Point3{x: 3.0, y: 3.0, z: 6.0}"
+    );
+    assert_eq!(
+        program.show(&w.step_idle().unwrap()),
+        "Point3{x: 5.0, y: 6.0, z: 12.0}"
     );
 }

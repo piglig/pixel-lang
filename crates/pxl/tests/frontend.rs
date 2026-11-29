@@ -53,6 +53,8 @@ fn examples_check() {
         ("tidepool", "Pond", Some("PondView")),
         ("aquarium", "Aquarium", Some("AquariumView")),
         ("ecosystem", "Pool", Some("PoolView")),
+        ("starlings", "Flock", Some("FlockView")),
+        ("fireflies", "Meadow", Some("MeadowView")),
     ] {
         let c = pxl::check(&example(name));
         assert!(c.ok(), "{name}:\n{}", c.report());
@@ -570,4 +572,21 @@ fn flows_take_only_step_parameters() {
     // The old form with a separate `step(...)` list is gone.
     let c = check(&[("main.pxl", "flow F() step(x: int) -> int {\n output x\n}")]);
     assert!(!c.ok());
+}
+
+#[test]
+fn compound_assignment_on_vectors() {
+    ok("fn F(p: Point3, v: Vec3) -> Point3 {\n var q = p\n var w = v\n w += v\n w -= v\n w *= 2.0\n w /= 2.0\n q += w\n q -= w\n return q\n}");
+    err(
+        "fn F(p: Point3) -> Point3 {\n var q = p\n q += p\n return q\n}",
+        "type.operator",
+    );
+    err(
+        "fn F(v: Vec3) -> Vec3 {\n var w = v\n w *= v\n return w\n}",
+        "type.operator",
+    );
+    err(
+        "fn F(v: Vec3) -> Vec3 {\n var w = v\n w %= 2.0\n return w\n}",
+        "type.operator",
+    );
 }

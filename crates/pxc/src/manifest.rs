@@ -12,17 +12,49 @@ pub struct Manifest {
     #[serde(default)]
     pub author: String,
     /// Entry module, a path inside `SRC_`.
+    #[serde(default = "default_entry")]
     pub entry: String,
     /// Language version the sources target, e.g. "0.2".
+    #[serde(default = "default_language")]
     pub language: String,
+    #[serde(default)]
     pub seed: u64,
+    #[serde(default = "default_tick_rate")]
     pub tick_rate: u32,
     /// The flow that drives the world.
     pub flow: String,
     /// Default view; absent for worlds without one yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<String>,
+    #[serde(default)]
     pub cover: CoverSpec,
+}
+
+// Defaults for fields a project file may leave out. A packed manifest always spells
+// out every field, since its bytes must be canonical.
+
+/// The language version this toolchain implements.
+pub const LANGUAGE: &str = "0.2";
+
+fn default_entry() -> String {
+    "main.pxl".into()
+}
+
+fn default_language() -> String {
+    LANGUAGE.into()
+}
+
+fn default_tick_rate() -> u32 {
+    20
+}
+
+impl Default for CoverSpec {
+    fn default() -> Self {
+        CoverSpec {
+            tick: 60,
+            color: "#000000".into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,7 +135,7 @@ impl Manifest {
     pub fn parse(bytes: &[u8]) -> Result<Manifest> {
         check_depth(bytes)?;
         let manifest: Manifest = serde_json::from_slice(bytes)
-            .map_err(|e| Error::new("manifest.json", e.to_string()))?;
+            .map_err(|e| Error::new("manifest.syntax", e.to_string()))?;
         manifest.validate()?;
         Ok(manifest)
     }

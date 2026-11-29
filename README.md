@@ -48,10 +48,11 @@ target/release/pixel play examples/tidepool
 
 While writing a world, run `pixel play my-world --watch`: every save rebuilds it, and the open page reloads at the same tick with the same events. A broken build shows its diagnostics on the page while the last good version keeps running.
 
-To share several worlds at once, `pixel gallery examples/tidepool examples/aquarium examples/ecosystem -o gallery.html` builds one page: a shelf of cartridge covers, each of which plays on the same page. Projects and packed cartridges can be mixed, and `gallery.html#2` opens the second one directly.
+To share several worlds at once, `pixel gallery examples/tidepool examples/starlings examples/fireflies -o gallery.html` builds one page: a shelf of cartridge covers, each of which plays on the same page. Projects and packed cartridges can be mixed, and `gallery.html#2` opens the second one directly.
 
 ## Documents
 
+- [Write your first world](docs/tutorial.md) (tutorial, in Chinese)
 - [Language reference](docs/language.md)
 - [Cartridge format v2](docs/cartridge.md)
 - [Events, replays and forks](docs/replay.md)

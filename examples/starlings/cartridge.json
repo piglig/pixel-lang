@@ -1,0 +1,11 @@
+{
+  "title": "Starlings",
+  "author": "PixelLang examples",
+  "entry": "main.pxl",
+  "language": "0.2",
+  "seed": 11,
+  "tickRate": 20,
+  "flow": "Flock",
+  "view": "FlockView",
+  "cover": { "tick": 200, "color": "#1b2433" }
+}

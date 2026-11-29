@@ -48,10 +48,11 @@ target/release/pixel play examples/tidepool
 
 编写世界时，运行 `pixel play my-world --watch`：每次保存都会重新构建，已打开的页面会在同一个 tick、带着同样的事件重新载入。编译出错时，页面上显示诊断，上一个能用的版本继续运行。
 
-想一次分享多个世界，运行 `pixel gallery examples/tidepool examples/aquarium examples/ecosystem -o gallery.html`：生成一个页面，上面是一排卡带封面，点哪张就在同一页面里播放哪张。项目目录和打包好的卡带可以混用，`gallery.html#2` 直接打开第二张。
+想一次分享多个世界，运行 `pixel gallery examples/tidepool examples/starlings examples/fireflies -o gallery.html`：生成一个页面，上面是一排卡带封面，点哪张就在同一页面里播放哪张。项目目录和打包好的卡带可以混用，`gallery.html#2` 直接打开第二张。
 
 ## 文档
 
+- [写第一个世界](docs/tutorial.md)（入门教程）
 - [语言参考](docs/language.md)
 - [卡带格式 v2](docs/cartridge.md)
 - [事件、回放与分叉](docs/replay.md)
