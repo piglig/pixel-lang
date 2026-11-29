@@ -594,3 +594,49 @@ fn indexed_neighbors_match_a_plain_scan() {
     let src = "fn Make() -> Space[int, bool] {\n var r = Rng(3)\n var s = Space::[int, bool]()\n for i in range(0, 400) {\n  s = s.insert(string(i), Point3{x: float64(r.int(0, 40)), y: float64(r.int(0, 3)), z: float64(r.int(0, 40))}, i)\n }\n s = s.insert(\"far\", Point3{x: 1e300, y: -1e300, z: 1e300}, -1)\n return s\n}\nfn Brute(s: Space[int, bool], id: EntityId, radius: float64) -> [int] {\n let at = s.require(id).position\n var out: [int] = []\n for e in s.entities() {\n  if e.id != id && e.position.distance(at) <= radius { out.append(e.payload) }\n }\n return out\n}\nfn Check() -> int {\n let s = Make()\n var checked = 0\n for e in s.entities() {\n  for radius in [0.0, 1.0, 2.5, 7.0, 3.0] {\n   let fast = s.neighbors(e.id, radius)\n   var ids: [int] = []\n   for n in fast { ids.append(n.payload) }\n   assert(ids == Brute(s, e.id, radius), \"mismatch\")\n   checked += 1\n  }\n }\n return checked\n}";
     assert_eq!(run(src, "int", "Check()"), "2005");
 }
+
+#[test]
+fn constants_fold_and_use_the_fast_paths() {
+    let decls = "const Count = 1000\nconst Step: int = Count / 500\nconst Scale = 0.5 * 3.0\nconst Name = \"pool\" + \"-\" + \"a\"\nconst Wide = Count > 10 && !false\n\
+fn Sum() -> int {\n    var i = 0\n    var total = 0\n    while i < Count {\n        total += Step\n        i += Step\n    }\n    return total\n}";
+    assert_eq!(
+        run(
+            decls,
+            "string",
+            "string(Sum()) + \" \" + string(Scale * 2.0) + \" \" + Name + \" \" + string(Wide)"
+        ),
+        "\"1000 3.0 pool-a true\""
+    );
+    let program = pxvm::build(&files(&format!(
+        "{decls}\nflow T() step() -> int {{\n    output Sum()\n}}\n"
+    )))
+    .unwrap();
+    let sum = program
+        .funcs
+        .iter()
+        .find(|f| f.name.ends_with("Sum"))
+        .unwrap();
+    let fused = |op: fn(&pxvm::program::Op) -> bool| sum.code.iter().any(op);
+    assert!(
+        fused(|o| matches!(o, pxvm::program::Op::BrCmpLI(..))),
+        "{:?}",
+        sum.code
+    );
+    assert!(
+        fused(|o| matches!(o, pxvm::program::Op::AddLocalI(_, 2))),
+        "{:?}",
+        sum.code
+    );
+
+    let lib = BTreeMap::from([
+        (
+            "main.pxl".to_string(),
+            "import \"lib.pxl\" as lib\nflow T() step() -> int {\n    output lib.Size * 2\n}\n"
+                .to_string(),
+        ),
+        ("lib.pxl".to_string(), "export const Size = 21".to_string()),
+    ]);
+    let program = Rc::new(pxvm::build(&lib).unwrap_or_else(|e| panic!("{e}")));
+    let mut w = World::new(program.clone(), "main.pxl", "T", 42, BTreeMap::new()).unwrap();
+    assert_eq!(program.show(&w.step_idle().unwrap()), "42");
+}

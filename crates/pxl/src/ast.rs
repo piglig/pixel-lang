@@ -33,6 +33,7 @@ pub struct Item {
 
 #[derive(Debug, Clone)]
 pub enum ItemKind {
+    Const(ConstDecl),
     Fn(FnDecl),
     Record(RecordDecl),
     Enum(EnumDecl),
@@ -43,6 +44,7 @@ pub enum ItemKind {
 impl ItemKind {
     pub fn name(&self) -> &Name {
         match self {
+            ItemKind::Const(d) => &d.name,
             ItemKind::Fn(d) => &d.name,
             ItemKind::Record(d) => &d.name,
             ItemKind::Enum(d) => &d.name,
@@ -75,6 +77,14 @@ pub struct Param {
 pub enum Body {
     Block(Block),
     Expr(Expr),
+}
+
+/// `const Name: Type = value`; the value is folded while checking.
+#[derive(Debug, Clone)]
+pub struct ConstDecl {
+    pub name: Name,
+    pub ty: Option<TypeExpr>,
+    pub value: Expr,
 }
 
 #[derive(Debug, Clone)]

@@ -10,6 +10,7 @@
 import "model.pxl" as model          // 相对当前文件
 import "std/view.pxl" as v           // 标准库：std/view.pxl、std/collections.pxl
 
+export const Edge = 20.0
 export record Fish { velocity: Vec3, size: float64 = 1.0 }
 export enum Event { Feed(amount: int), Storm }
 export fn Speed(f: Fish) -> float64 = f.velocity.length()
@@ -40,6 +41,8 @@ export view PondView(s: Pond.State, last: Pond.Output) -> v.Scene { ... }
 ## 声明
 
 ```pixellang
+const Count = 120                                       // 常量：编译时求值
+const Spacing: float64 = 40.0 / 3.0
 fn Area(w: float64, h: float64) -> float64 = w * h      // 表达式函数
 fn Clamp(n: int) -> int {                                // 块函数，每条路径都要 return
     if n < 0 { return 0 }
@@ -49,6 +52,8 @@ fn Largest[T: Ord](xs: [T]) -> Option[T] { ... }        // 泛型；约束 Eq、
 record Box[T] { value: T }
 enum Tree[T] { Leaf, Node(value: T, children: [Tree[T]]) }
 ```
+
+常量的值必须是字面量，或者对字面量和其他常量做运算（算术、比较、逻辑、字符串拼接），类型为 `int`、`float64`、`bool` 或 `string`。检查时就会算出结果，规则与运行时相同：整数溢出、除以零和非有限的浮点结果都是编译错误，常量之间不能循环引用。每次使用常量都直接编译成这个值。局部变量和模式中的绑定不能与常量同名，这样 `match n { Limit => ... }` 不会悄悄绑定一个新变量；要与常量比较，写成守卫 `x if x == Limit`。
 
 约束的蕴含关系是 `Num` ⊃ `Ord` ⊃ `Eq`。`Eq` 允许 `==`，`Ord` 允许 `<`，`Num` 允许算术运算。泛型参数通常由实参推断，也可以显式写出：`Largest::[int](xs)`。
 

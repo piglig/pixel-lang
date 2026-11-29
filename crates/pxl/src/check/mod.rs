@@ -1,10 +1,11 @@
 //! Name resolution and type checking.
 //!
-//! Phases: collect declarations, resolve signatures, check flow bodies (which fixes the
+//! Phases: collect declarations, resolve signatures, fold constants, check flow bodies (which fixes the
 //! types of their `State` records), then check record defaults, functions and views.
 
 mod body;
 mod builtins;
+mod consts;
 mod patterns;
 
 use std::collections::HashMap;
@@ -18,6 +19,7 @@ pub use builtins::{BUILTIN_FNS, BUILTIN_TYPES};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Global {
     Adt(AdtId),
+    Const(ConstId),
     Fn(FnId),
     Flow(FlowId),
     View(ViewId),
@@ -61,6 +63,7 @@ impl Checker {
     pub fn run(&mut self) {
         self.collect();
         self.signatures();
+        consts::fold_all(self);
         self.check_bodies();
     }
 
@@ -111,6 +114,17 @@ impl Checker {
                 }
                 let module = m as ModId;
                 let global = match &item.kind {
+                    ItemKind::Const(_) => {
+                        self.decls.consts.push(ConstInfo {
+                            name: name.text.clone(),
+                            module,
+                            export: item.export,
+                            value: None,
+                            span: name.span,
+                            item: i,
+                        });
+                        Global::Const(self.decls.consts.len() as ConstId - 1)
+                    }
                     ItemKind::Record(d) => {
                         let generics = self
                             .new_generics(&d.generics)
@@ -649,6 +663,7 @@ impl Checker {
     pub fn is_exported(&self, g: Global) -> bool {
         match g {
             Global::Adt(id) => self.decls.adts[id as usize].export,
+            Global::Const(id) => self.decls.consts[id as usize].export,
             Global::Fn(id) => self.decls.fns[id as usize].export,
             Global::Flow(id) => self.decls.flows[id as usize].export,
             Global::View(id) => self.decls.views[id as usize].export,

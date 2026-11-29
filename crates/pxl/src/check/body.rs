@@ -37,6 +37,7 @@ pub(super) enum Path {
     Res(Option<Vec<Ty>>),
     Flow(FlowId),
     Fn(FnId, Option<Vec<Ty>>),
+    Const(ConstId),
     Variant(EnumRef, usize),
     /// Already reported.
     Error,
@@ -354,6 +355,15 @@ impl<'c> Body<'c> {
     pub(super) fn declare(&mut self, name: &Name, ty: Ty, mutable: bool, what: &'static str) {
         if name.text == "_" {
             return;
+        }
+        if let Some(Global::Const(_)) = self.ck.modules[self.module as usize].scope.get(&name.text)
+        {
+            // Above all in patterns, where `Limit =>` would bind instead of compare.
+            self.ck.error(
+                "name.shadow",
+                name.span,
+                format!("{} is a constant; a local needs another name", name.text),
+            );
         }
         let frame = self.frame();
         let clash = self
@@ -783,7 +793,7 @@ impl<'c> Body<'c> {
                         Path::Error
                     }
                     Path::Error => Path::Error,
-                    Path::Fn(..) | Path::Variant(..) => return None,
+                    Path::Fn(..) | Path::Const(_) | Path::Variant(..) => return None,
                 })
             }
             ExprKind::TypeArgs(base, tys) => {
@@ -816,6 +826,7 @@ impl<'c> Body<'c> {
     fn global_path(&mut self, g: Global) -> Path {
         match g {
             Global::Adt(id) => Path::Adt(id, None),
+            Global::Const(id) => Path::Const(id),
             Global::Fn(id) => Path::Fn(id, None),
             Global::Flow(id) => Path::Flow(id),
             Global::View(_) => Path::Error,
@@ -825,6 +836,11 @@ impl<'c> Body<'c> {
     /// The value a path denotes when used as an expression (not called).
     fn path_value(&mut self, p: Path, span: Span, hint: Option<&Ty>) -> Ty {
         match p {
+            // A constant that failed to fold was already reported.
+            Path::Const(id) => self.ck.decls.consts[id as usize]
+                .value
+                .as_ref()
+                .map_or(Ty::Error, ConstVal::ty),
             Path::Fn(id, explicit) => {
                 let info = self.ck.decls.fns[id as usize].clone();
                 let args = self.instantiate(&info.generics, explicit, span, &info.name);

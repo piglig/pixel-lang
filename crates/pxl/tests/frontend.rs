@@ -503,3 +503,52 @@ fn mutated_sources_never_panic() {
         }
     }
 }
+
+#[test]
+fn constants() {
+    ok("const Size = 40\nconst Half: int = Size / 2\nconst Name = \"pool\" + \"!\"\nconst Big = Half > 10 && !false\nfn f() -> float64 = -Edge * 2.0\nconst Edge = 2.5");
+    let c = check(&[
+        ("main.pxl", "import \"lib.pxl\" as lib\nconst Twice = lib.Shown * 2\nfn f() -> int = lib.Shown + Twice"),
+        ("lib.pxl", "export const Shown = 3"),
+    ]);
+    assert!(c.ok(), "{}", c.report());
+    let c = check(&[
+        (
+            "main.pxl",
+            "import \"lib.pxl\" as lib\nfn f() -> int = lib.Hidden",
+        ),
+        ("lib.pxl", "const Hidden = 3"),
+    ]);
+    assert!(
+        c.diagnostics.iter().any(|d| d.code == "name.private"),
+        "{}",
+        c.report()
+    );
+
+    err("const A = B\nconst B = A", "const.cycle");
+    err("const A = A + 1", "const.cycle");
+    err("fn f() -> int = 1\nconst A = f()", "const.value");
+    err("const A = [1, 2]", "const.value");
+    err("const A = 9223372036854775807 + 1", "const.value");
+    err("const A = 1 / 0", "const.value");
+    err("const A = 1.5 % 1.0", "const.value");
+    err("const A = 1e300 * 1e300", "const.value");
+    err("const A = 1 + 2.0", "const.value");
+    err("const A: float64 = 1", "type.mismatch");
+    err("const A = 1\nfn f() -> float64 = A", "type.mismatch");
+    err("const A = 1\nfn f() -> int = A()", "type.call");
+    err("const A = 1\nconst A = 2", "name.duplicate");
+    err("const len = 1", "name.reserved");
+    err("const A = 1\nfn f() { A = 2 }", "type.assign");
+}
+
+#[test]
+fn constants_are_not_shadowed() {
+    err(
+        "const Limit = 3\nfn f(x: int) -> bool = match x { Limit => true }",
+        "name.shadow",
+    );
+    err("const Limit = 3\nfn f() { let Limit = 4 }", "name.shadow");
+    err("const Limit = 3\nfn f(Limit: int) {}", "name.shadow");
+    ok("const Limit = 3\nfn f(x: int) -> bool = match x { n if n == Limit => true, _ => false }");
+}

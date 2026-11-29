@@ -17,6 +17,7 @@ pub enum Tok {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kw {
     Fn,
+    Const,
     Record,
     Enum,
     Flow,
@@ -44,8 +45,9 @@ pub enum Kw {
     Map,
 }
 
-const KEYWORDS: [(&str, Kw); 25] = [
+const KEYWORDS: [(&str, Kw); 26] = [
     ("fn", Kw::Fn),
+    ("const", Kw::Const),
     ("record", Kw::Record),
     ("enum", Kw::Enum),
     ("flow", Kw::Flow),

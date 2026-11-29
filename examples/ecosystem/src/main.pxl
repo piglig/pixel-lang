@@ -13,8 +13,8 @@ record Census { algae: int, grazers: int, hunters: int, generation: int }
 enum Moment { Ate(at: Point3, hunter: bool), Born(at: Point3, hunter: bool) }
 record Report { census: Census, moments: [Moment] }
 
-fn Edge() -> float64 = 40.0
-fn AlgaeCap() -> int = 260
+const Edge = 40.0
+const AlgaeCap = 260
 
 fn IsAlgae(l: Life) -> bool = match l { .Algae => true, _ => false }
 fn IsGrazer(l: Life) -> bool = match l { .Grazer(_) => true, _ => false }
@@ -86,12 +86,12 @@ fn Mutate(g: Genes, r: Rng) -> Genes {
     }
 }
 
-fn Inside(p: Point3) -> Point3 = Point3{x: clamp(p.x, -Edge(), Edge()), y: 0.0, z: clamp(p.z, -Edge(), Edge())}
+fn Inside(p: Point3) -> Point3 = Point3{x: clamp(p.x, -Edge, Edge), y: 0.0, z: clamp(p.z, -Edge, Edge)}
 
 fn Bounce(v: Vec3, p: Point3) -> Vec3 {
     var out = v
-    if (p.x >= Edge() && v.x > 0.0) || (p.x <= -Edge() && v.x < 0.0) { out = out with {x: -v.x} }
-    if (p.z >= Edge() && v.z > 0.0) || (p.z <= -Edge() && v.z < 0.0) { out = out with {z: -v.z} }
+    if (p.x >= Edge && v.x > 0.0) || (p.x <= -Edge && v.x < 0.0) { out = out with {x: -v.x} }
+    if (p.z >= Edge && v.z > 0.0) || (p.z <= -Edge && v.z < 0.0) { out = out with {z: -v.z} }
     return out
 }
 
@@ -107,7 +107,7 @@ export flow Pool() step() -> Report {
     // Algae spread from algae while there is room.
     let algae = c.Filter(pool.entities(), fn(e) = IsAlgae(e.payload))
     for _i in range(0, 4) {
-        if len(algae) > 0 && len(algae) < AlgaeCap() && r.float() < 1.0 - float64(len(algae)) / float64(AlgaeCap()) {
+        if len(algae) > 0 && len(algae) < AlgaeCap && r.float() < 1.0 - float64(len(algae)) / float64(AlgaeCap) {
             let from = algae[r.int(0, len(algae))].position
             let at = Inside(from + Vec3{x: r.float() * 8.0 - 4.0, y: 0.0, z: r.float() * 8.0 - 4.0})
             after = after.insert("algae+" + string(count), at, .Algae)
@@ -189,13 +189,13 @@ export flow Pool() step() -> Report {
     let census = Count(after)
     if census.hunters == 0 && census.grazers > 30 && tick % 200 == 0 {
         for h in Spawn(2, tick, true) {
-            after = after.insert("hunter+" + string(count), Point3{x: -Edge(), y: 0.0, z: 0.0}, h)
+            after = after.insert("hunter+" + string(count), Point3{x: -Edge, y: 0.0, z: 0.0}, h)
             count += 1
         }
     }
     if census.grazers < 4 && tick % 100 == 0 {
         for g in Spawn(8, tick + 1, false) {
-            after = after.insert("grazer+" + string(count), Point3{x: Edge(), y: 0.0, z: r.float() * 60.0 - 30.0}, g)
+            after = after.insert("grazer+" + string(count), Point3{x: Edge, y: 0.0, z: r.float() * 60.0 - 30.0}, g)
             count += 1
         }
     }

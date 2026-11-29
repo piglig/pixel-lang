@@ -7,6 +7,7 @@ pub type AdtId = u32;
 pub type FnId = u32;
 pub type FlowId = u32;
 pub type ViewId = u32;
+pub type ConstId = u32;
 pub type GenId = u32;
 pub type ModId = u32;
 
@@ -170,9 +171,41 @@ pub struct ViewInfo {
     pub item: usize,
 }
 
+/// The value of a constant, folded while checking.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConstVal {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Str(String),
+}
+
+impl ConstVal {
+    pub fn ty(&self) -> Ty {
+        match self {
+            ConstVal::Int(_) => Ty::Int,
+            ConstVal::Float(_) => Ty::Float,
+            ConstVal::Bool(_) => Ty::Bool,
+            ConstVal::Str(_) => Ty::Str,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ConstInfo {
+    pub name: String,
+    pub module: ModId,
+    pub export: bool,
+    /// None until folded, and when folding failed.
+    pub value: Option<ConstVal>,
+    pub span: Span,
+    pub item: usize,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Decls {
     pub adts: Vec<AdtInfo>,
+    pub consts: Vec<ConstInfo>,
     pub fns: Vec<FnInfo>,
     pub flows: Vec<FlowInfo>,
     pub views: Vec<ViewInfo>,

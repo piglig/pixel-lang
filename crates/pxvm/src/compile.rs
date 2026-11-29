@@ -88,6 +88,7 @@ enum CPath {
     Res,
     Flow(FlowId),
     Fn(FnId),
+    Const(ConstId),
     Variant(AdtRef, u32),
 }
 
@@ -597,8 +598,38 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// An integer known while compiling: a literal or an integer constant.
+    fn int_known(&self, e: &Expr) -> Option<i64> {
+        if let ExprKind::Int(v) = e.kind {
+            return Some(v);
+        }
+        match self.path(e)? {
+            CPath::Const(id) => match self.ck.decls.consts[id as usize].value {
+                Some(ConstVal::Int(v)) => Some(v),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn path_value(&mut self, p: CPath, span: Span) -> CResult<()> {
         match p {
+            CPath::Const(id) => match self.ck.decls.consts[id as usize].value.clone() {
+                Some(ConstVal::Int(v)) => {
+                    self.emit(Op::Int(v), span);
+                }
+                Some(ConstVal::Float(v)) => {
+                    self.emit(Op::Float(v), span);
+                }
+                Some(ConstVal::Bool(v)) => {
+                    self.emit(Op::Bool(v), span);
+                }
+                Some(ConstVal::Str(s)) => {
+                    let c = self.str_const(&s);
+                    self.emit(Op::Const(c), span);
+                }
+                None => return Err("internal: a constant without a value".into()),
+            },
             CPath::Fn(f) => {
                 let c = self.fn_value(f);
                 self.emit(Op::Const(c), span);
@@ -1459,7 +1490,7 @@ impl<'a> Compiler<'a> {
                     if let Some(b) = self.plain_local(r)? {
                         return Ok(self.emit(Op::BrCmpLL(cmp, a, b, 0), cond.span));
                     }
-                    if let ExprKind::Int(v) = r.kind {
+                    if let Some(v) = self.int_known(r) {
                         if let Ok(v) = i32::try_from(v) {
                             return Ok(self.emit(Op::BrCmpLI(cmp, a, v, 0), cond.span));
                         }
@@ -1522,10 +1553,10 @@ impl<'a> Compiler<'a> {
                 self.cur().take = None;
             } else {
                 // `x += 1` on an int local updates the slot directly.
-                let imm = match (&value.kind, op, &tt) {
-                    (ExprKind::Int(v), AssignOp::Add, Ty::Int) => i32::try_from(*v).ok(),
-                    (ExprKind::Int(v), AssignOp::Sub, Ty::Int) => {
-                        i32::try_from(*v).ok().and_then(|v| v.checked_neg())
+                let imm = match (self.int_known(value), op, &tt) {
+                    (Some(v), AssignOp::Add, Ty::Int) => i32::try_from(v).ok(),
+                    (Some(v), AssignOp::Sub, Ty::Int) => {
+                        i32::try_from(v).ok().and_then(|v| v.checked_neg())
                     }
                     _ => None,
                 };
@@ -1588,6 +1619,7 @@ fn global_path(g: Global) -> Option<CPath> {
     match g {
         Global::Adt(id) => Some(CPath::Adt(id)),
         Global::Fn(id) => Some(CPath::Fn(id)),
+        Global::Const(id) => Some(CPath::Const(id)),
         Global::Flow(id) => Some(CPath::Flow(id)),
         Global::View(_) => None,
     }

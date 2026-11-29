@@ -259,12 +259,13 @@ impl<'a> Parser<'a> {
         let start = self.span();
         let export = self.eat_kw(Kw::Export);
         let kind = match self.peek() {
+            Tok::Kw(Kw::Const) => ItemKind::Const(self.const_decl()?),
             Tok::Kw(Kw::Fn) => ItemKind::Fn(self.fn_decl()?),
             Tok::Kw(Kw::Record) => ItemKind::Record(self.record_decl()?),
             Tok::Kw(Kw::Enum) => ItemKind::Enum(self.enum_decl()?),
             Tok::Kw(Kw::Flow) => ItemKind::Flow(self.flow_decl()?),
             Tok::Kw(Kw::View) => ItemKind::View(self.view_decl()?),
-            _ => return self.error("`fn`, `record`, `enum`, `flow` or `view`"),
+            _ => return self.error("`const`, `fn`, `record`, `enum`, `flow` or `view`"),
         };
         Ok(Item {
             export,
@@ -331,6 +332,20 @@ impl<'a> Parser<'a> {
         } else {
             self.error("`{` or `=`")
         }
+    }
+
+    fn const_decl(&mut self) -> PResult<ConstDecl> {
+        self.bump();
+        let name = self.ident()?;
+        let ty = if self.eat_op(":") {
+            Some(self.ty()?)
+        } else {
+            None
+        };
+        self.expect_op("=")?;
+        self.skip_nl();
+        let value = self.expr()?;
+        Ok(ConstDecl { name, ty, value })
     }
 
     fn fn_decl(&mut self) -> PResult<FnDecl> {

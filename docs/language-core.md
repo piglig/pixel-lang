@@ -11,7 +11,7 @@ PixelLang 是确定性的空间模拟语言：写一个世界和它的规则，�
 | 模块 | `import "path.pxl" as alias`，显式 `export` |
 | 基本类型 | `int`（64 位，溢出即故障）、`float64`（只允许有限值）、`bool`、`string`（UTF-8） |
 | 复合类型 | `[T]`、`map[K, V]`（按插入顺序迭代）、`record`、带载荷的 `enum`、`Option[T]`、`Result[T, E]`；全部是值语义 |
-| 函数 | 具名函数、表达式函数、匿名函数与闭包、泛型函数与泛型 record/enum，参数类型可推断 |
+| 常量与函数 | 编译时求值的顶层 `const`；具名函数、表达式函数、匿名函数与闭包、泛型函数与泛型 record/enum，参数类型可推断 |
 | 控制流 | `let` / `var`、`if`、`while`、`for ... in`、`break` / `continue`、带守卫和元组模式的穷尽 `match`、`?` 传播、`with` 更新 |
 | 空间 | `Space[T, L]`、`EntityId` / `LinkId`、`Entity[T]` / `Link[L]` 快照、`Point3` / `Vec3`（不再带坐标系参数）；查询与更新：`insert`、`get`、`require`、`move`、`setPayload`、`remove`、`connect`、`disconnect`、`setLinkPayload`、`neighbors`、`outgoing`、`incoming`、`entities`、`links`、`size` |
 | 时间 | `flow`：`state` / `next` / `output` / `step(event)`，由宿主按 tick 推进，主体内可读 `tick`；PixelLang 代码不能自己实例化或推进 flow |
@@ -36,4 +36,4 @@ PixelLang 是确定性的空间模拟语言：写一个世界和它的规则，�
 | Studio 调试协议、检查点与事件日志格式 | 由 M5 的回放与分叉重新设计 |
 | 自举编译器、Python 宿主、C 代码生成后端、VS Code 插件 | 整个工具链统一用 Rust 实现，播放器经 WebAssembly 复用同一份运行时 |
 
-完整语法见 [语言参考](language.md)。`examples/` 中的五个示例都已是 v2 语法，并作为前端测试的验收用例。
+完整语法见 [语言参考](language.md)。`examples/` 中的示例都已是 v2 语法，并作为前端测试的验收用例。
