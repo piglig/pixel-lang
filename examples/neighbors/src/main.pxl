@@ -1,6 +1,7 @@
 fn Room() -> Space[string, string] {
     let origin = Point3{x: 0.0, y: 0.0, z: 0.0}
-    return Space::[string, string]().insert("observer", origin, "observer").insert("visitor", origin, "visitor")
+    let room: Space[string, string] = Space()
+    return room.insert("observer", origin, "observer").insert("visitor", origin, "visitor")
 }
 
 // An observer stays at the origin while a visitor walks away along Z and comes back.

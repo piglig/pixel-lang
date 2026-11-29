@@ -32,11 +32,11 @@ struct FlowCtx {
 #[derive(Debug, Clone)]
 pub(super) enum Path {
     Module(ModId),
-    Adt(AdtId, Option<Vec<Ty>>),
-    Opt(Option<Vec<Ty>>),
-    Res(Option<Vec<Ty>>),
+    Adt(AdtId),
+    Opt,
+    Res,
     Flow(FlowId),
-    Fn(FnId, Option<Vec<Ty>>),
+    Fn(FnId),
     Const(ConstId),
     Variant(EnumRef, usize),
     /// Already reported.
@@ -45,9 +45,9 @@ pub(super) enum Path {
 
 #[derive(Debug, Clone)]
 pub(super) enum EnumRef {
-    Adt(AdtId, Option<Vec<Ty>>),
-    Opt(Option<Vec<Ty>>),
-    Res(Option<Vec<Ty>>),
+    Adt(AdtId),
+    Opt,
+    Res,
 }
 
 pub(super) struct Body<'c> {
@@ -482,29 +482,9 @@ impl<'c> Body<'c> {
         self.obligations.push((t.clone(), bound, span));
     }
 
-    fn instantiate(
-        &mut self,
-        generics: &[GenId],
-        explicit: Option<Vec<Ty>>,
-        span: Span,
-        what: &str,
-    ) -> Vec<Ty> {
-        match explicit {
-            Some(args) if args.len() == generics.len() => args,
-            Some(args) => {
-                self.ck.error(
-                    "type.arity",
-                    span,
-                    format!(
-                        "{what} takes {} type argument(s), got {}",
-                        generics.len(),
-                        args.len()
-                    ),
-                );
-                generics.iter().map(|_| Ty::Error).collect()
-            }
-            None => generics.iter().map(|_| self.fresh()).collect(),
-        }
+    /// Fresh type variables for a generic declaration's parameters.
+    fn instantiate(&mut self, generics: &[GenId]) -> Vec<Ty> {
+        generics.iter().map(|_| self.fresh()).collect()
     }
 
     fn bounds_of(&mut self, generics: &[GenId], args: &[Ty], span: Span) {
@@ -539,17 +519,6 @@ impl<'c> Body<'c> {
                 self.contextual_variant(name, args.as_deref(), hint, e.span)
             }
             ExprKind::Field(base, name) => self.field_expr(e, base, name),
-            ExprKind::TypeArgs(..) => match self.try_path(e) {
-                Some(p) => self.path_value(p, e.span, hint),
-                None => {
-                    self.ck.error(
-                        "type.args",
-                        e.span,
-                        "type arguments apply to generic functions and types",
-                    );
-                    Ty::Error
-                }
-            },
             ExprKind::Call(callee, args) => self.call(e, callee, args, hint),
             ExprKind::Index(base, index) => {
                 let bt = self.expr(base, None);
@@ -698,8 +667,8 @@ impl<'c> Body<'c> {
                     return Some(Path::Module(id));
                 }
                 match n.text.as_str() {
-                    "Option" => return Some(Path::Opt(None)),
-                    "Result" => return Some(Path::Res(None)),
+                    "Option" => return Some(Path::Opt),
+                    "Result" => return Some(Path::Res),
                     _ => {}
                 }
                 let g = *m.scope.get(&n.text)?;
@@ -731,9 +700,9 @@ impl<'c> Body<'c> {
                             }
                         }
                     }
-                    Path::Adt(id, args) => match &self.ck.decls.adts[id as usize].kind {
+                    Path::Adt(id) => match &self.ck.decls.adts[id as usize].kind {
                         AdtKind::Enum(vs) => match vs.iter().position(|v| v.name == name.text) {
-                            Some(i) => Path::Variant(EnumRef::Adt(id, args), i),
+                            Some(i) => Path::Variant(EnumRef::Adt(id), i),
                             None => {
                                 let en = self.ck.decls.adts[id as usize].name.clone();
                                 self.ck.error(
@@ -754,9 +723,9 @@ impl<'c> Body<'c> {
                             Path::Error
                         }
                     },
-                    Path::Opt(args) => match name.text.as_str() {
-                        "Some" => Path::Variant(EnumRef::Opt(args), 0),
-                        "None" => Path::Variant(EnumRef::Opt(args), 1),
+                    Path::Opt => match name.text.as_str() {
+                        "Some" => Path::Variant(EnumRef::Opt, 0),
+                        "None" => Path::Variant(EnumRef::Opt, 1),
                         _ => {
                             self.ck.error(
                                 "name.variant",
@@ -766,9 +735,9 @@ impl<'c> Body<'c> {
                             Path::Error
                         }
                     },
-                    Path::Res(args) => match name.text.as_str() {
-                        "Ok" => Path::Variant(EnumRef::Res(args), 0),
-                        "Err" => Path::Variant(EnumRef::Res(args), 1),
+                    Path::Res => match name.text.as_str() {
+                        "Ok" => Path::Variant(EnumRef::Res, 0),
+                        "Err" => Path::Variant(EnumRef::Res, 1),
                         _ => {
                             self.ck.error(
                                 "name.variant",
@@ -779,7 +748,7 @@ impl<'c> Body<'c> {
                         }
                     },
                     Path::Flow(f) if name.text == "State" => {
-                        Path::Adt(self.ck.decls.flows[f as usize].state, None)
+                        Path::Adt(self.ck.decls.flows[f as usize].state)
                     }
                     Path::Flow(_) => {
                         self.ck.error(
@@ -793,38 +762,15 @@ impl<'c> Body<'c> {
                     Path::Fn(..) | Path::Const(_) | Path::Variant(..) => return None,
                 })
             }
-            ExprKind::TypeArgs(base, tys) => {
-                let p = self.try_path(base)?;
-                let gens = self.gens.clone();
-                let args: Vec<Ty> = tys
-                    .iter()
-                    .map(|t| self.ck.resolve_type(t, self.module, &gens))
-                    .collect();
-                Some(match p {
-                    Path::Adt(id, None) => Path::Adt(id, Some(args)),
-                    Path::Opt(None) => Path::Opt(Some(args)),
-                    Path::Res(None) => Path::Res(Some(args)),
-                    Path::Fn(id, None) => Path::Fn(id, Some(args)),
-                    Path::Error => Path::Error,
-                    _ => {
-                        self.ck.error(
-                            "type.args",
-                            e.span,
-                            "type arguments apply to generic functions and types",
-                        );
-                        Path::Error
-                    }
-                })
-            }
             _ => None,
         }
     }
 
     fn global_path(&mut self, g: Global) -> Path {
         match g {
-            Global::Adt(id) => Path::Adt(id, None),
+            Global::Adt(id) => Path::Adt(id),
             Global::Const(id) => Path::Const(id),
-            Global::Fn(id) => Path::Fn(id, None),
+            Global::Fn(id) => Path::Fn(id),
             Global::Flow(id) => Path::Flow(id),
             Global::View(_) => Path::Error,
         }
@@ -838,9 +784,9 @@ impl<'c> Body<'c> {
                 .value
                 .as_ref()
                 .map_or(Ty::Error, ConstVal::ty),
-            Path::Fn(id, explicit) => {
+            Path::Fn(id) => {
                 let info = self.ck.decls.fns[id as usize].clone();
-                let args = self.instantiate(&info.generics, explicit, span, &info.name);
+                let args = self.instantiate(&info.generics);
                 self.bounds_of(&info.generics, &args, span);
                 let ps = info
                     .params
@@ -850,7 +796,7 @@ impl<'c> Body<'c> {
                 Ty::Fn(ps, Box::new(info.ret.subst(&info.generics, &args)))
             }
             Path::Variant(er, i) => {
-                let (ty, fields) = self.enum_variant(&er, i, span, hint);
+                let (ty, fields) = self.enum_variant(&er, i, hint);
                 if !fields.is_empty() {
                     let name = self.variant_name(&er, i);
                     self.ck
@@ -872,14 +818,14 @@ impl<'c> Body<'c> {
 
     pub(super) fn variant_name(&self, er: &EnumRef, i: usize) -> String {
         match er {
-            EnumRef::Adt(id, _) => match &self.ck.decls.adts[*id as usize].kind {
+            EnumRef::Adt(id) => match &self.ck.decls.adts[*id as usize].kind {
                 AdtKind::Enum(vs) => {
                     format!("{}.{}", self.ck.decls.adts[*id as usize].name, vs[i].name)
                 }
                 AdtKind::Record(_) => "?".into(),
             },
-            EnumRef::Opt(_) => ["Some", "None"][i].into(),
-            EnumRef::Res(_) => ["Ok", "Err"][i].into(),
+            EnumRef::Opt => ["Some", "None"][i].into(),
+            EnumRef::Res => ["Ok", "Err"][i].into(),
         }
     }
 
@@ -888,13 +834,12 @@ impl<'c> Body<'c> {
         &mut self,
         er: &EnumRef,
         i: usize,
-        span: Span,
         hint: Option<&Ty>,
     ) -> (Ty, Vec<Ty>) {
         let (ty, fields) = match er {
-            EnumRef::Adt(id, explicit) => {
+            EnumRef::Adt(id) => {
                 let info = self.ck.decls.adts[*id as usize].clone();
-                let args = self.instantiate(&info.generics, explicit.clone(), span, &info.name);
+                let args = self.instantiate(&info.generics);
                 let fields = match &info.kind {
                     AdtKind::Enum(vs) => vs[i]
                         .fields
@@ -905,13 +850,13 @@ impl<'c> Body<'c> {
                 };
                 (Ty::Adt(*id, args), fields)
             }
-            EnumRef::Opt(explicit) => {
-                let args = self.instantiate(&[0], explicit.clone(), span, "Option");
+            EnumRef::Opt => {
+                let args = self.instantiate(&[0]);
                 let t = args[0].clone();
                 (Ty::option(t.clone()), if i == 0 { vec![t] } else { vec![] })
             }
-            EnumRef::Res(explicit) => {
-                let args = self.instantiate(&[0, 0], explicit.clone(), span, "Result");
+            EnumRef::Res => {
+                let args = self.instantiate(&[0, 0]);
                 let (t, err) = (args[0].clone(), args[1].clone());
                 (
                     Ty::result(t.clone(), err.clone()),
@@ -946,16 +891,16 @@ impl<'c> Body<'c> {
                 };
                 vs.iter()
                     .position(|v| v.name == name.text)
-                    .map(|i| (EnumRef::Adt(id, None), i))
+                    .map(|i| (EnumRef::Adt(id), i))
             }
             Some(Ty::Option(_)) => match name.text.as_str() {
-                "Some" => Some((EnumRef::Opt(None), 0)),
-                "None" => Some((EnumRef::Opt(None), 1)),
+                "Some" => Some((EnumRef::Opt, 0)),
+                "None" => Some((EnumRef::Opt, 1)),
                 _ => None,
             },
             Some(Ty::Result(..)) => match name.text.as_str() {
-                "Ok" => Some((EnumRef::Res(None), 0)),
-                "Err" => Some((EnumRef::Res(None), 1)),
+                "Ok" => Some((EnumRef::Res, 0)),
+                "Err" => Some((EnumRef::Res, 1)),
                 _ => None,
             },
             Some(Ty::Error) => {
@@ -999,7 +944,7 @@ impl<'c> Body<'c> {
         hint: Option<&Ty>,
         span: Span,
     ) -> Ty {
-        let (ty, fields) = self.enum_variant(&er, i, span, hint);
+        let (ty, fields) = self.enum_variant(&er, i, hint);
         let name = self.variant_name(&er, i);
         match args {
             None if !fields.is_empty() => {
@@ -1151,9 +1096,9 @@ impl<'c> Body<'c> {
             ExprKind::Name(n) if n.text == "Point3" && self.local("Point3").is_none() => Ty::Point3,
             ExprKind::Name(n) if n.text == "Vec3" && self.local("Vec3").is_none() => Ty::Vec3,
             _ => match self.try_path(path) {
-                Some(Path::Adt(id, explicit)) => {
+                Some(Path::Adt(id)) => {
                     let info = self.ck.decls.adts[id as usize].clone();
-                    let args = self.instantiate(&info.generics, explicit, span, &info.name);
+                    let args = self.instantiate(&info.generics);
                     let t = Ty::Adt(id, args);
                     if let Some(h) = hint {
                         let snapshot = self.subst.clone();
@@ -1247,14 +1192,8 @@ impl<'c> Body<'c> {
                     return Ty::Rng;
                 }
                 if n.text == "Space" {
-                    return self.space_ctor(None, args, hint, e.span);
+                    return self.space_ctor(args, hint, e.span);
                 }
-            }
-        }
-        if let ExprKind::TypeArgs(base, tys) = &callee.kind {
-            if matches!(&base.kind, ExprKind::Name(n) if n.text == "Space" && self.local("Space").is_none())
-            {
-                return self.space_ctor(Some(tys), args, hint, e.span);
             }
         }
         // Methods on built-in types.
@@ -1306,9 +1245,9 @@ impl<'c> Body<'c> {
             Some(Path::Variant(er, i)) => {
                 return self.variant_call(er, i, Some(args), hint, e.span)
             }
-            Some(Path::Fn(id, explicit)) => {
+            Some(Path::Fn(id)) => {
                 let info = self.ck.decls.fns[id as usize].clone();
-                let targs = self.instantiate(&info.generics, explicit, callee.span, &info.name);
+                let targs = self.instantiate(&info.generics);
                 self.bounds_of(&info.generics, &targs, e.span);
                 let params: Vec<Ty> = info
                     .params
@@ -1396,37 +1335,14 @@ impl<'c> Body<'c> {
         }
     }
 
-    fn space_ctor(
-        &mut self,
-        tys: Option<&Vec<TypeExpr>>,
-        args: &[Expr],
-        hint: Option<&Ty>,
-        span: Span,
-    ) -> Ty {
+    /// `Space()`: an empty space whose payload types come from the context.
+    fn space_ctor(&mut self, args: &[Expr], hint: Option<&Ty>, span: Span) -> Ty {
         self.arity(args, 0, "Space", span);
-        match tys {
-            Some(tys) if tys.len() == 2 => {
-                let gens = self.gens.clone();
-                let a = self.ck.resolve_type(&tys[0], self.module, &gens);
-                let b = self.ck.resolve_type(&tys[1], self.module, &gens);
-                Ty::Space(Box::new(a), Box::new(b))
-            }
-            Some(_) => {
-                self.ck.error(
-                    "type.arity",
-                    span,
-                    "Space takes 2 type arguments: entity payload and link payload",
-                );
-                Ty::Error
-            }
-            None => {
-                let t = Ty::Space(Box::new(self.fresh()), Box::new(self.fresh()));
-                if let Some(h) = hint {
-                    self.unify(&t, h);
-                }
-                t
-            }
+        let t = Ty::Space(Box::new(self.fresh()), Box::new(self.fresh()));
+        if let Some(h) = hint {
+            self.unify(&t, h);
         }
+        t
     }
 
     fn builtin_call(&mut self, name: &str, args: &[Expr], span: Span) -> Ty {

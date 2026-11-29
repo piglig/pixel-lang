@@ -292,8 +292,6 @@ pub enum ExprKind {
     Variant(Name, Option<Vec<Expr>>),
     /// `base.name`
     Field(Box<Expr>, Name),
-    /// `base::[T, U]`: explicit generic arguments for a function or type.
-    TypeArgs(Box<Expr>, Vec<TypeExpr>),
     Call(Box<Expr>, Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),
     /// `Path{field: value}`; the path is an expression that names a record type.

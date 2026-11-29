@@ -10,7 +10,7 @@ enum Kind { Fish(fish: Fish), Crab(vx: float64), Bubble(vz: float64), Weed }
 
 fn Tank() -> Space[Kind, bool] {
     var r = Rng(seed())
-    var tank = Space::[Kind, bool]()
+    var tank: Space[Kind, bool] = Space()
     for i in range(0, 7) {
         let depth = r.float() * 26.0 - 14.0
         let speed = 0.08 + r.float() * 0.12

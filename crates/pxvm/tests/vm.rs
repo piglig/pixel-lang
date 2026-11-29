@@ -324,10 +324,14 @@ fn faults_point_at_source() {
 
 #[test]
 fn space_operations() {
-    let decls = "fn S() -> Space[string, int] {\n let o = Point3{x: 0.0, y: 0.0, z: 0.0}\n var s = Space::[string, int]()\n s = s.insert(\"a\", o, \"A\")\n s = s.insert(\"b\", o + Vec3{x: 1.0, y: 0.0, z: 0.0}, \"B\")\n s = s.insert(\"c\", o + Vec3{x: 5.0, y: 0.0, z: 0.0}, \"C\")\n s = s.connect(\"ab\", s.entityId(\"a\"), s.entityId(\"b\"), 7)\n return s\n}";
-    assert_eq!(run(decls, "[string]", "[S().require(S().entityId(\"b\")).payload, string(len(S().neighbors(S().entityId(\"a\"), 1.0))), string(S().outgoing(S().entityId(\"a\"))[0].payload)]"), "[\"B\", \"1\", \"7\"]");
+    let decls = "fn S() -> Space[string, int] {\n let o = Point3{x: 0.0, y: 0.0, z: 0.0}\n var s: Space[string, int] = Space()\n s = s.insert(\"a\", o, \"A\")\n s = s.insert(\"b\", o + Vec3{x: 1.0, y: 0.0, z: 0.0}, \"B\")\n s = s.insert(\"c\", o + Vec3{x: 5.0, y: 0.0, z: 0.0}, \"C\")\n s = s.connect(\"ab\", s.entityId(\"a\"), s.entityId(\"b\"), 7)
+ return s
+}
+fn Payload(s: Space[string, int], k: string) -> string = match s.get(s.entityId(k)) { .Some(e) => e.payload, .None => \"missing\" }
+fn Where(s: Space[string, int], k: string) -> Point3 = match s.get(s.entityId(k)) { .Some(e) => e.position, .None => Point3{x: -1.0, y: -1.0, z: -1.0} }";
+    assert_eq!(run(decls, "[string]", "[Payload(S(), \"b\"), string(len(S().neighbors(S().entityId(\"a\"), 1.0))), string(S().outgoing(S().entityId(\"a\"))[0].payload)]"), "[\"B\", \"1\", \"7\"]");
     assert_eq!(run(decls, "[int]", "[S().size(), S().linkCount(), S().disconnect(S().linkId(\"ab\")).linkCount(), S().disconnect(S().linkId(\"ab\")).remove(S().entityId(\"a\")).size()]"), "[3, 1, 0, 2]");
-    assert_eq!(run(decls, "float64", "S().move(S().entityId(\"c\"), Point3{x: 0.0, y: 3.0, z: 4.0}).require(S().entityId(\"c\")).position.distance(Point3{x: 0.0, y: 0.0, z: 0.0})"), "5.0");
+    assert_eq!(run(decls, "float64", "Where(S().move(S().entityId(\"c\"), Point3{x: 0.0, y: 3.0, z: 4.0}), \"c\").distance(Point3{x: 0.0, y: 0.0, z: 0.0})"), "5.0");
     assert_eq!(
         run(
             decls,
@@ -355,7 +359,9 @@ fn space_operations() {
 
 #[test]
 fn snapshots_are_independent() {
-    let decls = "fn F() -> [int] {\n var s = Space::[int, int]().insert(\"a\", Point3{x: 0.0, y: 0.0, z: 0.0}, 1)\n let before = s\n s = s.setPayload(s.entityId(\"a\"), 2)\n return [before.require(before.entityId(\"a\")).payload, s.require(s.entityId(\"a\")).payload]\n}";
+    let decls = "fn F() -> [int] {\n var s: Space[int, int] = Space().insert(\"a\", Point3{x: 0.0, y: 0.0, z: 0.0}, 1)\n let before = s\n s = s.setPayload(s.entityId(\"a\"), 2)\n return [P(before), P(s)]
+}
+fn P(s: Space[int, int]) -> int = match s.get(s.entityId(\"a\")) { .Some(e) => e.payload, .None => -1 }";
     assert_eq!(run(decls, "[int]", "F()"), "[1, 2]");
 }
 
@@ -591,7 +597,7 @@ fn state_digests_are_stable_and_sensitive() {
 fn indexed_neighbors_match_a_plain_scan() {
     // Enough entities to use the grid; compare with brute force on the same positions,
     // including points exactly on the radius and far-away outliers.
-    let src = "fn Make() -> Space[int, bool] {\n var r = Rng(3)\n var s = Space::[int, bool]()\n for i in range(0, 400) {\n  s = s.insert(string(i), Point3{x: float64(r.int(0, 40)), y: float64(r.int(0, 3)), z: float64(r.int(0, 40))}, i)\n }\n s = s.insert(\"far\", Point3{x: 1e300, y: -1e300, z: 1e300}, -1)\n return s\n}\nfn Brute(s: Space[int, bool], id: EntityId, radius: float64) -> [int] {\n let at = s.require(id).position\n var out: [int] = []\n for e in s.entities() {\n  if e.id != id && e.position.distance(at) <= radius { out.append(e.payload) }\n }\n return out\n}\nfn Check() -> int {\n let s = Make()\n var checked = 0\n for e in s.entities() {\n  for radius in [0.0, 1.0, 2.5, 7.0, 3.0] {\n   let fast = s.neighbors(e.id, radius)\n   var ids: [int] = []\n   for n in fast { ids.append(n.payload) }\n   assert(ids == Brute(s, e.id, radius), \"mismatch\")\n   checked += 1\n  }\n }\n return checked\n}";
+    let src = "fn Make() -> Space[int, bool] {\n var r = Rng(3)\n var s: Space[int, bool] = Space()\n for i in range(0, 400) {\n  s = s.insert(string(i), Point3{x: float64(r.int(0, 40)), y: float64(r.int(0, 3)), z: float64(r.int(0, 40))}, i)\n }\n s = s.insert(\"far\", Point3{x: 1e300, y: -1e300, z: 1e300}, -1)\n return s\n}\nfn Brute(s: Space[int, bool], id: EntityId, radius: float64) -> [int] {\n let at = match s.get(id) { .Some(e) => e.position, .None => Point3{x: 0.0, y: 0.0, z: 0.0} }\n var out: [int] = []\n for e in s.entities() {\n  if e.id != id && e.position.distance(at) <= radius { out.append(e.payload) }\n }\n return out\n}\nfn Check() -> int {\n let s = Make()\n var checked = 0\n for e in s.entities() {\n  for radius in [0.0, 1.0, 2.5, 7.0, 3.0] {\n   let fast = s.neighbors(e.id, radius)\n   var ids: [int] = []\n   for n in fast { ids.append(n.payload) }\n   assert(ids == Brute(s, e.id, radius), \"mismatch\")\n   checked += 1\n  }\n }\n return checked\n}";
     assert_eq!(run(src, "int", "Check()"), "2005");
 }
 
@@ -643,7 +649,7 @@ fn Sum() -> int {\n    var i = 0\n    var total = 0\n    while i < Count {\n    
 
 #[test]
 fn cached_entity_lists_never_go_stale_or_alias() {
-    let decls = "fn Make() -> Space[int, bool] {\n    var s = Space::[int, bool]()\n    s = s.insert(\"a\", Point3{x: 0.0, y: 0.0, z: 0.0}, 1)\n    s = s.insert(\"b\", Point3{x: 1.0, y: 0.0, z: 0.0}, 2)\n    return s\n}\n\
+    let decls = "fn Make() -> Space[int, bool] {\n    var s: Space[int, bool] = Space()\n    s = s.insert(\"a\", Point3{x: 0.0, y: 0.0, z: 0.0}, 1)\n    s = s.insert(\"b\", Point3{x: 1.0, y: 0.0, z: 0.0}, 2)\n    return s\n}\n\
 fn Show(xs: [Entity[int]]) -> string {\n    var out = \"\"\n    for e in xs { out = out + e.id.key + string(e.position.x) + \"=\" + string(e.payload) + \" \" }\n    return out\n}\n\
 fn Run() -> string {\n    let s = Make()\n    let before = s.entities()\n    var t = s\n    t = t.move(before[0].id, Point3{x: 5.0, y: 0.0, z: 0.0}).setPayload(before[1].id, 9)\n    var grown = s.entities()\n    grown.append(grown[0])\n    let u = t.remove(before[0].id)\n    return Show(before) + \"| \" + Show(s.entities()) + \"| \" + Show(t.entities()) + \"| \" + Show(u.entities()) + \"| \" + string(len(grown))\n}";
     assert_eq!(

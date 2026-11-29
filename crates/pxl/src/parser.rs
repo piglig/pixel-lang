@@ -801,7 +801,6 @@ impl<'a> Parser<'a> {
         match &e.kind {
             ExprKind::Name(_) => true,
             ExprKind::Field(base, _) => Self::is_type_like(base),
-            ExprKind::TypeArgs(base, _) => Self::is_type_like(base),
             _ => false,
         }
     }
@@ -832,19 +831,6 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let span = start.to(self.prev_span());
                 e = self.expr_node(ExprKind::Try(Box::new(e)), span);
-            } else if self.is_op("::") {
-                self.bump();
-                self.expect_op("[")?;
-                let mut args = Vec::new();
-                loop {
-                    args.push(self.ty()?);
-                    if !self.eat_op(",") {
-                        break;
-                    }
-                }
-                self.expect_op("]")?;
-                let span = start.to(self.prev_span());
-                e = self.expr_node(ExprKind::TypeArgs(Box::new(e), args), span);
             } else if self.is_op("{") && !self.no_struct && Self::is_type_like(&e) {
                 let fields = self.field_inits()?;
                 let span = start.to(self.prev_span());

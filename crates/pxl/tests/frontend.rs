@@ -200,10 +200,16 @@ fn generics_infer_and_check_bounds() {
     err("fn less[T](a: T, b: T) -> bool = a < b", "type.bound");
     ok("fn less[T: Ord](a: T, b: T) -> bool = a < b");
     err("fn same[T: Eq](a: T, b: T) -> bool = a == b\nfn f() -> bool = same(fn(x: int) = x, fn(x: int) = x)", "type.bound");
-    ok("fn id[T](x: T) -> T = x\nfn f() -> int = id::[int](3)");
+    ok("fn id[T](x: T) -> T = x\nfn f() -> int = id(3)");
+    // No explicit type arguments: a type annotation gives the context instead.
     err(
-        "fn id[T](x: T) -> T = x\nfn f() -> int = id::[int, int](3)",
-        "type.arity",
+        "fn id[T](x: T) -> T = x\nfn f() -> int = id::[int](3)",
+        "syntax.expected",
+    );
+    ok("fn f() -> int {\n    let s: Space[int, bool] = Space()\n    return s.size()\n}");
+    err(
+        "fn f() -> int {\n    let s = Space()\n    return s.size()\n}",
+        "type.infer",
     );
     ok("import \"std/collections.pxl\" as c\nfn f() -> [int] = c.Sorted([3, 1, 2])");
 }
@@ -471,8 +477,8 @@ impl Rng {
 #[test]
 fn mutated_sources_never_panic() {
     let pieces = [
-        "{", "}", "(", ")", "[", "]", ".", ",", "=", "=>", "?", "::", "match ", "fn ", "with ",
-        "\n", "-", "\"", "_", "x", "1", "1.5", "state ", "next ", "output ",
+        "{", "}", "(", ")", "[", "]", ".", ",", "=", "=>", "?", "match ", "fn ", "with ", "\n",
+        "-", "\"", "_", "x", "1", "1.5", "state ", "next ", "output ",
     ];
     let mut rng = Rng(0xc0de);
     for name in ["elevator", "orders", "routes", "tidepool"] {

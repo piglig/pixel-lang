@@ -6,7 +6,7 @@ import "std/collections.pxl" as collections
 // The host steps the elevator once per tick, with a passenger's command when there is one.
 export flow Elevator(command: Option[model.Command]) -> Result[model.View, model.Rejection] {
     state status = model.Status{}
-    state scene = controller.Arrange(Space::[bool, bool](), model.Status{})
+    state scene = controller.Arrange(Space(), model.Status{})
     let event = match command { .Some(c) => c, .None => model.Command.Tick }
     let decision = controller.Control(status, event)
     let updated = match decision { .Ok(value) => value, .Err(_) => status }

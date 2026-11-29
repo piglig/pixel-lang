@@ -8,7 +8,7 @@ record Fish { velocity: Vec3, size: float64 }
 
 fn School(count: int) -> Space[Fish, bool] {
     var rng = Rng(seed())
-    var pond = Space::[Fish, bool]()
+    var pond: Space[Fish, bool] = Space()
     for i in range(0, count) {
         let at = Point3{x: rng.float() * (Edge * 2.0) - Edge, y: 0.0, z: rng.float() * (Edge * 2.0) - Edge}
         let velocity = Vec3{x: rng.float() - 0.5, y: 0.0, z: rng.float() - 0.5}

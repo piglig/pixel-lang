@@ -55,7 +55,7 @@ enum Tree[T] { Leaf, Node(value: T, children: [Tree[T]]) }
 
 常量的值必须是字面量，或者对字面量和其他常量做运算（算术、比较、逻辑、字符串拼接），类型为 `int`、`float64`、`bool` 或 `string`。检查时就会算出结果，规则与运行时相同：整数溢出、除以零和非有限的浮点结果都是编译错误，常量之间不能循环引用。每次使用常量都直接编译成这个值。局部变量和模式中的绑定不能与常量同名，这样 `match n { Limit => ... }` 不会悄悄绑定一个新变量；要与常量比较，写成守卫 `x if x == Limit`。
 
-约束的蕴含关系是 `Num` ⊃ `Ord` ⊃ `Eq`。`Eq` 允许 `==`，`Ord` 允许 `<`，`Num` 允许算术运算。泛型参数通常由实参推断，也可以显式写出：`Largest::[int](xs)`。
+约束的蕴含关系是 `Num` ⊃ `Ord` ⊃ `Eq`。`Eq` 允许 `==`，`Ord` 允许 `<`，`Num` 允许算术运算。泛型参数由实参和上下文推断，推断不出来时给变量加类型标注，如 `let xs: [int] = []`、`var world: Space[Fish, Road] = Space()`。
 
 ## 语句
 
@@ -75,7 +75,7 @@ break / continue / return value
 
 ## 表达式
 
-- 运算符优先级从低到高：`||`、`&&`、`== !=`、`< <= > >=`、`+ -`、`* / %`、一元 `- !`、后缀（调用、字段、下标、`?`、`::[T]`、记录构造、`with`）。
+- 运算符优先级从低到高：`||`、`&&`、`== !=`、`< <= > >=`、`+ -`、`* / %`、一元 `- !`、后缀（调用、字段、下标、`?`、`记录构造、`with`）。
 - 记录：`Fish{velocity, size: 2.0}`（同名局部变量可简写），`fish with {size: 3.0}` 生成修改后的副本。
 - 枚举：`Event.Feed(3)`、`model.Event.Storm`，或在类型已知时写 `.Feed(3)`。
 - `?`：在返回 `Option`/`Result` 的函数中提前返回 `None`/`Err`。
@@ -95,7 +95,7 @@ let label = match (status, event) {
 ## 空间
 
 ```pixellang
-var world = Space::[Fish, Road]()
+var world: Space[Fish, Road] = Space()
 world = world.insert("fish-1", Point3{x: 0.0, y: 0.0, z: 0.0}, Fish{velocity: Vec3{x: 1.0, y: 0.0, z: 0.0}})
 let id = world.entityId("fish-1")
 for e in world.neighbors(id, 5.0) { ... }     // 半径内的其他实体，按插入顺序
@@ -107,7 +107,7 @@ let moved = world.move(id, Point3{x: 1.0, y: 0.0, z: 0.0})
 | `insert(key, at, payload)`、`move(id, at)`、`setPayload(id, payload)`、`remove(id)` | 新的 Space |
 | `connect(key, from, to, payload)`、`disconnect(linkId)`、`setLinkPayload(linkId, payload)` | 新的 Space |
 | `entityId(key)`、`linkId(key)` | 身份；不检查对象是否存在 |
-| `get(id)` / `require(id)`、`getLink(id)` / `requireLink(id)` | `Option[...]` / 对象，后者在缺失时属于执行故障 |
+| `get(id)`、`getLink(id)` | `Option[...]`，用 `match` 处理对象不存在的情况 |
 | `neighbors(id, radius)`、`outgoing(id)`、`incoming(id)`、`entities()`、`links()` | 数组 |
 
 `neighbors` 在实体较多时使用均匀网格索引：同一个快照上的第一次查询建立索引，之后的查询只检查附近的格子。结果仍然按插入顺序返回，与逐个比较完全一致；移动、插入或删除实体会让索引失效。
@@ -171,7 +171,7 @@ view 的第一个参数是某个 flow 的 `State`，可选的第二个参数是�
 实现：`crates/pxvm`。编译器把检查过的程序翻译成寄存器式字节码，虚拟机逐 tick 运行。用 `pixel run` 打印每个 tick 的输出，用 `pixel scene` 打印 view 生成的 Scene。
 
 - **时序**：`output` 报告本 tick 的值；`next` 设置的状态从下一个 tick 起生效。宿主依次调用初始化（tick 0 之前，求值全部 `state`），然后每个 tick 调用一次 `step`。
-- **故障**：下列情况会让本次 step 失败，世界状态保持不变，并报告源码位置和调用栈：整数溢出、除以零、浮点结果不是有限值、下标越界、map 中没有该键、`require` 找不到对象、重复插入同一个键、删除仍有连接的实体、`assert` 不成立、调用嵌套超过 2000 层、超出指令预算（默认每次调用 2 亿条）。
+- **故障**：下列情况会让本次 step 失败，世界状态保持不变，并报告源码位置和调用栈：整数溢出、除以零、浮点结果不是有限值、下标越界、map 中没有该键、重复插入同一个键、删除仍有连接的实体、`assert` 不成立、调用嵌套超过 2000 层、超出指令预算（默认每次调用 2 亿条）。
 - **值语义的代价**：数组、map、记录和 Space 共享存储，写入时才复制。`x = x.update(...)`、`xs.append(v)`、`a.b[i] = v` 这类写法会直接原地修改，不复制整个值。
 - **确定性**：`sin`、`cos`、`exp`、`ln`、`atan2` 用纯 Rust 实现，不调用系统数学库；`Rng` 使用 splitmix64；浮点数按最短往返格式打印。
 

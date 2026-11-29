@@ -1,7 +1,7 @@
 record Road { cost: int, enabled: bool = true }
 
 fn Network() -> Space[string, Road] {
-    var network = Space::[string, Road]()
+    var network: Space[string, Road] = Space()
     for i, name in ["A", "B", "C", "D"] {
         network = network.insert(name, Point3{x: float64(i), y: 0.0, z: float64(i)}, name)
     }

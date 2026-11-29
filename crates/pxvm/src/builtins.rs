@@ -230,19 +230,7 @@ pub fn method(m: Method, recv: Value, args: &[Value]) -> R<Value> {
             EntityId => Value::EntityId(string(&a[0])?),
             LinkId => Value::LinkId(string(&a[0])?),
             Get => opt(space.entity_value(&key(&a[0])?)),
-            Require => {
-                let id = key(&a[0])?;
-                space
-                    .entity_value(&id)
-                    .ok_or_else(|| format!("no entity {:?} in this snapshot", &*id))?
-            }
             GetLink => opt(space.link_value(&key(&a[0])?)),
-            RequireLink => {
-                let id = key(&a[0])?;
-                space
-                    .link_value(&id)
-                    .ok_or_else(|| format!("no link {:?} in this snapshot", &*id))?
-            }
             Neighbors => Value::Array(Rc::new(space.neighbors(&key(&a[0])?, float(&a[1])?)?)),
             Outgoing => {
                 let id = key(&a[0])?;

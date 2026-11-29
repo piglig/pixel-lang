@@ -64,7 +64,7 @@ fn Spawn(count: int, salt: int, hunter: bool) -> [Life] {
 
 fn StartPool() -> Space[Life, bool] {
     var r = Rng(seed())
-    var pool = Space::[Life, bool]()
+    var pool: Space[Life, bool] = Space()
     for i in range(0, 120) {
         pool = pool.insert("algae-" + string(i), Place(r), .Algae)
         let _skip = r.float()

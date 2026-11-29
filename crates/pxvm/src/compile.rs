@@ -655,7 +655,6 @@ impl<'a> Compiler<'a> {
                 }
                 _ => None,
             },
-            ExprKind::TypeArgs(base, _) => self.path(base),
             _ => None,
         }
     }
@@ -875,10 +874,6 @@ impl<'a> Compiler<'a> {
                     _ => return Err(format!("internal: field {}", name.text)),
                 };
                 self.emit(op, span);
-            }
-            ExprKind::TypeArgs(..) => {
-                let p = self.path(e).ok_or("internal: type arguments")?;
-                self.path_value(p, dst, span)?;
             }
             ExprKind::Call(callee, args) => self.call(e, callee, args, dst)?,
             ExprKind::Index(base, index) => {
@@ -1156,9 +1151,7 @@ impl<'a> Compiler<'a> {
                     "entityId" => EntityId,
                     "linkId" => LinkId,
                     "get" => Get,
-                    "require" => Require,
                     "getLink" => GetLink,
-                    "requireLink" => RequireLink,
                     "move" => Move,
                     "setPayload" => SetPayload,
                     "remove" => Remove,
@@ -1206,13 +1199,6 @@ impl<'a> Compiler<'a> {
                     self.emit(Op::Builtin(b, dst, a, n), span);
                     return Ok(());
                 }
-            }
-        }
-        if let ExprKind::TypeArgs(base, _) = &callee.kind {
-            if matches!(&base.kind, ExprKind::Name(n) if n.text == "Space" && !self.is_local("Space"))
-            {
-                self.emit(Op::Builtin(Builtin::SpaceNew, dst, dst, 0), span);
-                return Ok(());
             }
         }
         if let ExprKind::Field(base, name) = &callee.kind {
@@ -1876,10 +1862,7 @@ fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         ExprKind::Variant(_, Some(args)) | ExprKind::Array(args) | ExprKind::Tuple(args) => {
             args.iter().for_each(&mut go)
         }
-        ExprKind::Field(b, _)
-        | ExprKind::TypeArgs(b, _)
-        | ExprKind::Unary(_, b)
-        | ExprKind::Try(b) => go(b),
+        ExprKind::Field(b, _) | ExprKind::Unary(_, b) | ExprKind::Try(b) => go(b),
         ExprKind::Call(c, args) => {
             go(c);
             args.iter().for_each(&mut go);

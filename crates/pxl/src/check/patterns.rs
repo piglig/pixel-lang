@@ -180,9 +180,9 @@ impl<'c> Body<'c> {
             e = dummy(ExprKind::Field(Box::new(e), n.clone()));
         }
         let er = match self.try_path(&e) {
-            Some(Path::Adt(id, args)) => EnumRef::Adt(id, args),
-            Some(Path::Opt(args)) => EnumRef::Opt(args),
-            Some(Path::Res(args)) => EnumRef::Res(args),
+            Some(Path::Adt(id)) => EnumRef::Adt(id),
+            Some(Path::Opt) => EnumRef::Opt,
+            Some(Path::Res) => EnumRef::Res,
             Some(Path::Error) => return None,
             _ => {
                 self.ck.error(
@@ -194,12 +194,12 @@ impl<'c> Body<'c> {
             }
         };
         let index = match &er {
-            EnumRef::Adt(id, _) => match &self.ck.decls.adts[*id as usize].kind {
+            EnumRef::Adt(id) => match &self.ck.decls.adts[*id as usize].kind {
                 AdtKind::Enum(vs) => vs.iter().position(|v| v.name == name.text),
                 AdtKind::Record(_) => None,
             },
-            EnumRef::Opt(_) => ["Some", "None"].iter().position(|v| *v == name.text),
-            EnumRef::Res(_) => ["Ok", "Err"].iter().position(|v| *v == name.text),
+            EnumRef::Opt => ["Some", "None"].iter().position(|v| *v == name.text),
+            EnumRef::Res => ["Ok", "Err"].iter().position(|v| *v == name.text),
         };
         let Some(index) = index else {
             self.ck.error(
@@ -209,7 +209,7 @@ impl<'c> Body<'c> {
             );
             return None;
         };
-        let (ty, _) = self.enum_variant(&er, index, p.span, None);
+        let (ty, _) = self.enum_variant(&er, index, None);
         if !self.unify(&ty, subject) {
             let (a, b) = (
                 self.ck.decls.show(&self.resolve(&ty)),
