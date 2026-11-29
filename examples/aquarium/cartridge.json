@@ -1,0 +1,11 @@
+{
+  "title": "Aquarium",
+  "author": "PixelLang examples",
+  "entry": "main.pxl",
+  "language": "0.2",
+  "seed": 7,
+  "tickRate": 20,
+  "flow": "Aquarium",
+  "view": "AquariumView",
+  "cover": { "tick": 160, "color": "#0a223a" }
+}

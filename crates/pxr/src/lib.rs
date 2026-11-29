@@ -5,7 +5,8 @@
 //! key. Shapes are signed distance fields in screen space, so fill, stroke and glow
 //! share one code path. 3x3 supersampling smooths edges.
 
-mod font;
+#[doc(hidden)]
+pub mod font;
 
 use pxvm::program::Program;
 use pxvm::value::{Value, P3};
@@ -81,6 +82,17 @@ pub struct Label {
     pub text: String,
     pub corner: Corner,
     pub size: f64,
+}
+
+/// A cartridge's sprite sheet in drawable form: RGBA texels and named rectangles.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Sprites {
+    pub width: u16,
+    pub height: u16,
+    /// width x height texels, row-major.
+    pub rgba: Vec<[u8; 4]>,
+    /// name -> (x, y, w, h)
+    pub rects: std::collections::BTreeMap<String, (u16, u16, u16, u16)>,
 }
 
 /// One-off visual effects. The reference rasterizer does not draw them; players animate them.
@@ -655,28 +667,97 @@ impl Canvas {
 
     /// Bitmap text with its top-left corner at `(x, y)` in output pixels, `px` pixels tall.
     fn text(&mut self, text: &str, x: f64, y: f64, px: f64, color: Rgb, alpha: f32) -> R<()> {
-        let cell = px / 8.0;
-        let n = text.chars().count() as f64;
-        let Some((x0, y0, x1, y1)) = self.range((x, y, x + n * px, y + px))? else {
+        let cell = px / font::HEIGHT as f64;
+        let glyphs: Vec<font::Glyph> = text.chars().map(font::glyph).collect();
+        // Left edge of each glyph, in font pixels.
+        let mut starts = Vec::with_capacity(glyphs.len());
+        let mut total = 0usize;
+        for g in &glyphs {
+            starts.push(total);
+            total += g.width;
+        }
+        let Some((x0, y0, x1, y1)) = self.range((x, y, x + total as f64 * cell, y + px))? else {
             return Ok(());
         };
-        let glyphs: Vec<[u8; 8]> = text.chars().map(font::glyph).collect();
+        let ss = SS as f64;
+        for sy in y0..y1 {
+            let v = ((sy as f64 + 0.5) / ss - y) / cell;
+            if !(0.0..font::HEIGHT as f64).contains(&v) {
+                continue;
+            }
+            for sx in x0..x1 {
+                let u = ((sx as f64 + 0.5) / ss - x) / cell;
+                if u < 0.0 || u >= total as f64 {
+                    continue;
+                }
+                let col = u.floor() as usize;
+                let i = starts.partition_point(|&s| s <= col) - 1;
+                if glyphs[i].on(col - starts[i], v.floor() as usize) {
+                    self.blend(sy * W + sx, color, alpha);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A sprite: its texels scaled to `px` output pixels each, centred on `c`, its +x axis
+    /// along `dir`. Nearest-neighbour sampling keeps pixel art crisp.
+    fn sprite(
+        &mut self,
+        sheet: &Sprites,
+        (rx, ry, rw, rh): (u16, u16, u16, u16),
+        c: (f64, f64),
+        px: f64,
+        dir: (f64, f64),
+        alpha: f32,
+    ) -> R<()> {
+        let (hx, hy) = (rw as f64 * px / 2.0, rh as f64 * px / 2.0);
+        if !(hx > 0.0 && hy > 0.0) {
+            return Ok(());
+        }
+        let perp = (-dir.1, dir.0);
+        let corner = |lx: f64, ly: f64| {
+            (
+                c.0 + dir.0 * lx + perp.0 * ly,
+                c.1 + dir.1 * lx + perp.1 * ly,
+            )
+        };
+        let pts = [
+            corner(-hx, -hy),
+            corner(hx, -hy),
+            corner(hx, hy),
+            corner(-hx, hy),
+        ];
+        let b = pts.iter().fold(
+            (
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ),
+            |b, p| (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1)),
+        );
+        let Some((x0, y0, x1, y1)) = self.range(b)? else {
+            return Ok(());
+        };
         let ss = SS as f64;
         for sy in y0..y1 {
             for sx in x0..x1 {
-                let (u, v) = (
-                    ((sx as f64 + 0.5) / ss - x) / cell,
-                    ((sy as f64 + 0.5) / ss - y) / cell,
-                );
-                if u < 0.0 || !(0.0..8.0).contains(&v) {
+                let (px_, py_) = ((sx as f64 + 0.5) / ss - c.0, (sy as f64 + 0.5) / ss - c.1);
+                let (lx, ly) = (px_ * dir.0 + py_ * dir.1, px_ * perp.0 + py_ * perp.1);
+                if lx.abs() >= hx || ly.abs() >= hy {
                     continue;
                 }
-                let (col, row) = (u.floor() as usize, v.floor() as usize);
-                let Some(g) = glyphs.get(col / 8) else {
-                    continue;
-                };
-                if g[row] & (1 << (col % 8)) != 0 {
-                    self.blend(sy * W + sx, color, alpha);
+                let tx = (((lx + hx) / (2.0 * hx) * rw as f64).floor() as u16).min(rw - 1);
+                let ty = (((ly + hy) / (2.0 * hy) * rh as f64).floor() as u16).min(rh - 1);
+                let [r, g, bl, a] =
+                    sheet.rgba[(ry + ty) as usize * sheet.width as usize + (rx + tx) as usize];
+                if a > 0 {
+                    self.blend(
+                        sy * W + sx,
+                        [r as f32, g as f32, bl as f32],
+                        a as f32 / 255.0 * alpha,
+                    );
                 }
             }
         }
@@ -704,8 +785,8 @@ impl Canvas {
     }
 }
 
-/// Renders a scene to SIZE x SIZE RGB bytes, row-major.
-pub fn render(scene: &Scene) -> R<Vec<u8>> {
+/// Renders a scene to SIZE x SIZE RGB bytes, row-major. `sprites` is the cartridge's sheet.
+pub fn render(scene: &Scene, sprites: Option<&Sprites>) -> R<Vec<u8>> {
     let proj = Proj::new(&scene.camera)?;
     let mut canvas = Canvas::new(scene.background);
     // Far to near; equal depths in key order, so the result never depends on list order alone.
@@ -716,7 +797,7 @@ pub fn render(scene: &Scene) -> R<Vec<u8>> {
         .collect();
     order.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.key.cmp(&b.1.key)));
     for (_, m) in order {
-        draw_mark(&mut canvas, &proj, m)?;
+        draw_mark(&mut canvas, &proj, m, sprites)?;
     }
     for corner in [
         Corner::TopLeft,
@@ -726,7 +807,7 @@ pub fn render(scene: &Scene) -> R<Vec<u8>> {
     ] {
         let mut y = 0.0;
         for l in scene.labels.iter().filter(|l| l.corner == corner) {
-            let w = l.text.chars().count() as f64 * l.size;
+            let w = font::width(&l.text) as f64 * l.size / font::HEIGHT as f64;
             let margin = 14.0;
             let lx = match corner {
                 Corner::TopLeft | Corner::BottomLeft => margin,
@@ -744,14 +825,58 @@ pub fn render(scene: &Scene) -> R<Vec<u8>> {
     Ok(canvas.finish())
 }
 
-fn draw_mark(canvas: &mut Canvas, proj: &Proj, m: &Mark) -> R<()> {
+fn draw_mark(canvas: &mut Canvas, proj: &Proj, m: &Mark, sprites: Option<&Sprites>) -> R<()> {
     let Some((x, y, _, scale)) = proj.project(m.at) else {
         return Ok(());
     };
     let screen = |p: P3| proj.project(p).map(|(x, y, _, _)| (x, y));
     let positive = |v: f64| if v.is_finite() { v.max(0.0) } else { 0.0 };
     let prim = match &m.shape {
-        Shape::Dot(r) | Shape::Sprite(_, r) => Prim::Circle {
+        Shape::Sprite(name, k) => {
+            let dir = m
+                .heading
+                .and_then(|h| {
+                    let tip = screen(P3 {
+                        x: m.at.x + h.x,
+                        y: m.at.y + h.y,
+                        z: m.at.z + h.z,
+                    })?;
+                    let (dx, dy) = (tip.0 - x, tip.1 - y);
+                    let l = (dx * dx + dy * dy).sqrt();
+                    (l > 1e-9).then(|| (dx / l, dy / l))
+                })
+                .unwrap_or((1.0, 0.0));
+            return match sprites.and_then(|s| s.rects.get(name).map(|r| (s, *r))) {
+                Some((sheet, rect)) => canvas.sprite(
+                    sheet,
+                    rect,
+                    (x, y),
+                    positive(*k) * scale,
+                    dir,
+                    m.style.opacity as f32,
+                ),
+                // A name the sheet lacks shows as a magenta square, so the mistake is visible.
+                None => {
+                    let h = 6.0;
+                    let square = Prim::Polygon(vec![
+                        (x - h, y - h),
+                        (x + h, y - h),
+                        (x + h, y + h),
+                        (x - h, y + h),
+                    ]);
+                    canvas.draw(
+                        &square,
+                        &Style {
+                            fill: [255.0, 0.0, 255.0],
+                            stroke: Some([20.0, 0.0, 20.0]),
+                            glow: 0.0,
+                            opacity: 1.0,
+                        },
+                    )
+                }
+            };
+        }
+        Shape::Dot(r) => Prim::Circle {
             c: (x, y),
             r: positive(*r) * scale,
         },
@@ -807,7 +932,7 @@ fn draw_mark(canvas: &mut Canvas, proj: &Proj, m: &Mark) -> R<()> {
         }
         Shape::Glyph(text, size) => {
             let px = positive(*size) * scale;
-            let w = text.chars().count() as f64 * px;
+            let w = font::width(text) as f64 * px / font::HEIGHT as f64;
             return canvas.text(
                 text,
                 x - w / 2.0,
@@ -826,40 +951,39 @@ fn draw_mark(canvas: &mut Canvas, proj: &Proj, m: &Mark) -> R<()> {
     canvas.draw(&prim, &m.style)
 }
 
-/// The 640x32 title row of a cartridge: title, then author in a quieter colour.
+/// The 640x32 title row of a cartridge: title in faux bold, then author in a quieter
+/// colour. Any language in the Basic Multilingual Plane renders.
 pub fn title_row(title: &str, author: &str, background: [u8; 3]) -> Vec<u8> {
     const H: usize = 32;
+    const TOP: usize = (H - font::HEIGHT) / 2;
     let mut out = Vec::with_capacity(SIZE * H * 3);
     for _ in 0..SIZE * H {
         out.extend_from_slice(&background);
     }
-    let mut x = 12usize;
-    let mut put = |text: &str, color: [u8; 3], x: &mut usize| {
+    let mut put = |text: &str, color: [u8; 3], bold: bool, x: &mut usize| {
         for ch in text.chars() {
-            if *x + 16 > SIZE - 12 {
+            let g = font::glyph(ch);
+            if *x + g.width + 1 > SIZE - 12 {
                 return;
             }
-            let g = font::glyph(ch);
-            for (row, bits) in g.iter().enumerate() {
-                for col in 0..8 {
-                    if bits & (1 << col) != 0 {
-                        for dy in 0..2 {
-                            for dx in 0..2 {
-                                let (px, py) = (*x + col * 2 + dx, 8 + row * 2 + dy);
-                                out[(py * SIZE + px) * 3..(py * SIZE + px) * 3 + 3]
-                                    .copy_from_slice(&color);
-                            }
+            for row in 0..font::HEIGHT {
+                for col in 0..g.width {
+                    if g.on(col, row) {
+                        for dx in 0..=bold as usize {
+                            let i = ((TOP + row) * SIZE + *x + col + dx) * 3;
+                            out[i..i + 3].copy_from_slice(&color);
                         }
                     }
                 }
             }
-            *x += 16;
+            *x += g.width + bold as usize;
         }
     };
-    put(title, [232, 240, 238], &mut x);
+    let mut x = 12usize;
+    put(title, [232, 240, 238], true, &mut x);
     if !author.is_empty() {
-        x += 16;
-        put(author, [130, 152, 150], &mut x);
+        x += 12;
+        put(author, [130, 152, 150], false, &mut x);
     }
     out
 }

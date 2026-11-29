@@ -591,6 +591,29 @@ pub extern "C" fn compare(i: u32) -> i32 {
     with_session(|s| scene_out(s.compare(i as usize)))
 }
 
+/// The sprite sheet: RGBA texels in the output buffer, and its size and named rectangles
+/// as JSON in the second output. Fails when the cartridge has no sheet.
+#[no_mangle]
+pub extern "C" fn sprites() -> i32 {
+    with_session(|s| {
+        let sheet = host::sprites(&s.cart).ok_or("this cartridge has no sprites")?;
+        set_out(sheet.rgba.iter().flatten().copied().collect());
+        let rects: Vec<String> = sheet
+            .rects
+            .iter()
+            .map(|(n, (x, y, w, h))| format!("{}:[{x},{y},{w},{h}]", json_str(n)))
+            .collect();
+        let json = format!(
+            "{{\"width\":{},\"height\":{},\"rects\":{{{}}}}}",
+            sheet.width,
+            sheet.height,
+            rects.join(",")
+        );
+        OUT2.with(|o| *o.borrow_mut() = json.into_bytes());
+        Ok(())
+    })
+}
+
 /// The cartridge PNG with the active timeline as its replay, in the output buffer.
 #[no_mangle]
 pub extern "C" fn save() -> i32 {

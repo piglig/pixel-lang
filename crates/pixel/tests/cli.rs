@@ -270,3 +270,46 @@ fn watch_rebuilds_on_save() {
         std::panic::resume_unwind(e);
     }
 }
+
+#[test]
+fn sprites_round_trip_through_pack_and_unpack() {
+    let dir = scratch("sprites");
+    let cart = dir.join("aquarium.png");
+    let (ok, text) = pixel(&["pack", &example("aquarium"), "-o", cart.to_str().unwrap()]);
+    assert!(ok, "{text}");
+    let (ok, text) = pixel(&["verify", cart.to_str().unwrap()]);
+    assert!(ok, "{text}");
+    let out = dir.join("out");
+    let (ok, text) = pixel(&[
+        "unpack",
+        cart.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+    ]);
+    assert!(ok, "{text}");
+    let names = std::fs::read_to_string(out.join("sprites.json")).unwrap();
+    assert!(
+        names.contains("\"fish-left\": [\n    0,\n    0,\n    16,\n    9\n  ]"),
+        "{names}"
+    );
+    // Repacking the unpacked project gives the same cartridge.
+    let again = dir.join("again.png");
+    let (ok, text) = pixel(&["pack", out.to_str().unwrap(), "-o", again.to_str().unwrap()]);
+    assert!(ok, "{text}");
+    assert_eq!(
+        std::fs::read(&cart).unwrap(),
+        std::fs::read(&again).unwrap()
+    );
+
+    let broken = dir.join("broken");
+    copy_dir(Path::new(&example("aquarium")), &broken);
+    std::fs::write(broken.join("sprites.json"), "{\"fish\": [50, 0, 16, 9]}").unwrap();
+    let (ok, text) = pixel(&[
+        "pack",
+        broken.to_str().unwrap(),
+        "-o",
+        dir.join("x.png").to_str().unwrap(),
+    ]);
+    assert!(!ok);
+    assert!(text.contains("does not fit inside the sheet"), "{text}");
+}

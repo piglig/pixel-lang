@@ -37,7 +37,8 @@ jobs:
       - run: cargo build --locked -p pixel
       - run: target/debug/pixel pack examples/tidepool -o pond.png
       - run: target/debug/pixel pack examples/elevator -o elevator.png
-      - run: node player/test/smoke.mjs target/wasm32-unknown-unknown/release/pxweb.wasm pond.png elevator.png saved.png
+      - run: target/debug/pixel pack examples/aquarium -o aquarium.png
+      - run: node player/test/smoke.mjs target/wasm32-unknown-unknown/release/pxweb.wasm pond.png elevator.png saved.png aquarium.png
       # A replay recorded in WebAssembly must verify natively, hash for hash.
       - run: target/debug/pixel verify saved.png
       - run: target/debug/pixel play pond.png -o player.html

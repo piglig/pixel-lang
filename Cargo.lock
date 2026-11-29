@@ -173,12 +173,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "font8x8"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "875488b8711a968268c7cf5d139578713097ca4635a76044e8fe8eedf831d07e"
-
-[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -270,6 +264,7 @@ dependencies = [
  "pxr",
  "pxvm",
  "pxweb",
+ "serde_json",
 ]
 
 [[package]]
@@ -325,11 +320,12 @@ version = "0.2.0"
 name = "pxr"
 version = "0.2.0"
 dependencies = [
- "font8x8",
+ "flate2",
  "libm",
  "png",
  "pxvm",
  "sha2",
+ "unifont",
 ]
 
 [[package]]
@@ -504,6 +500,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unifont"
+version = "1.1.0+data-15.1.05"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eb5abf597aaa6fff19801d6747672f56e618d60002e7191ea92773a5bcae156"
 
 [[package]]
 name = "version_check"

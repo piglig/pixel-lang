@@ -34,7 +34,7 @@ export record Mark {
     style: Style
 }
 
-export record Label { text: string, corner: Corner = .TopLeft, size: int = 14 }
+export record Label { text: string, corner: Corner = .TopLeft, size: int = 16 }
 
 // One-off visual effects; they never change the world.
 export enum Effect {

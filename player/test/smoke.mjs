@@ -1,6 +1,6 @@
 // Headless check of the player: loads player.js (minus the page wiring) and drives the real
 // WebAssembly runtime.
-// Usage: node player/test/smoke.mjs <pxweb.wasm> <tidepool.png> [elevator.png [saved.png]]
+// Usage: node player/test/smoke.mjs <pxweb.wasm> <tidepool.png> [elevator.png [saved.png [aquarium.png]]]
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -96,4 +96,16 @@ if (eventsCartPath) {
   rt.call("output");
   if (rt.text() !== before || rt.x.tick() !== tick) fail("reload did not restore the world");
   console.log("ok: reload restores the world at tick " + tick);
+}
+
+// Sprite sheets reach the player as RGBA texels with named rectangles.
+if (process.argv[6]) {
+  rt.load(new Uint8Array(fs.readFileSync(process.argv[6])));
+  const sheet = rt.spriteSheet();
+  if (!sheet || sheet.rgba.length !== sheet.width * sheet.height * 4 || !sheet.rects["fish-left"]) fail("sprite sheet");
+  rt.call("step");
+  const s = rt.scene();
+  const fish = [...s.marks.values()].filter((m) => m.shape === 4 && m.text.startsWith("fish"));
+  if (fish.length !== 7) fail("sprite marks " + fish.length);
+  console.log(`ok: ${sheet.width}x${sheet.height} sprite sheet, ${Object.keys(sheet.rects).length} sprites`);
 }

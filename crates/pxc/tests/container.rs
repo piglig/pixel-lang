@@ -126,13 +126,19 @@ fn image_has_the_documented_geometry() {
 #[test]
 fn every_optional_section_round_trips() {
     let mut c = cartridge();
-    let mut palette = Box::new([[0u8; 3]; 256]);
-    palette[1] = [255, 196, 120];
+    let palette = vec![[0, 0, 0, 0], [255, 196, 120, 255]];
     c.sprites = Some(SpriteSheet {
         width: 4,
         height: 2,
         palette,
         pixels: vec![0, 1, 1, 0, 1, 0, 0, 1],
+        sprites: vec![pxc::SpriteRect {
+            name: "fish".into(),
+            x: 0,
+            y: 0,
+            w: 2,
+            h: 2,
+        }],
     });
     c.replay = Some(vec![1, 2, 3, 4]);
     c.bytecode = Some(pxc::Bytecode {
@@ -442,8 +448,15 @@ fn mutated_payloads_never_panic() {
     c.sprites = Some(SpriteSheet {
         width: 2,
         height: 1,
-        palette: Box::new([[1; 3]; 256]),
+        palette: vec![[1; 4]; 2],
         pixels: vec![0, 1],
+        sprites: vec![pxc::SpriteRect {
+            name: "a".into(),
+            x: 0,
+            y: 0,
+            w: 2,
+            h: 1,
+        }],
     });
     c.replay = Some(vec![5; 64]);
     c.sign(&[8; 32]).unwrap();
@@ -544,8 +557,15 @@ fn mutated_section_contents_never_panic() {
     c.sprites = Some(SpriteSheet {
         width: 2,
         height: 1,
-        palette: Box::new([[1; 3]; 256]),
+        palette: vec![[1; 4]; 2],
         pixels: vec![0, 1],
+        sprites: vec![pxc::SpriteRect {
+            name: "a".into(),
+            x: 0,
+            y: 0,
+            w: 2,
+            h: 1,
+        }],
     });
     c.bytecode = Some(pxc::Bytecode {
         compiler: [1; 32],
@@ -600,7 +620,7 @@ fn mutated_section_contents_never_panic() {
     for expected in [
         "archive.truncated",
         "manifest.json",
-        "sprites.size",
+        "sprites.palette",
         "signature.key",
         "ok",
     ] {
@@ -609,4 +629,46 @@ fn mutated_section_contents_never_panic() {
             "never reached {expected}; saw {codes:?}"
         );
     }
+}
+
+#[test]
+fn sprite_sheet_rules() {
+    let good = SpriteSheet {
+        width: 4,
+        height: 4,
+        palette: vec![[0, 0, 0, 0], [255, 0, 0, 255]],
+        pixels: vec![1; 16],
+        sprites: vec![
+            pxc::SpriteRect {
+                name: "a".into(),
+                x: 0,
+                y: 0,
+                w: 2,
+                h: 2,
+            },
+            pxc::SpriteRect {
+                name: "b".into(),
+                x: 2,
+                y: 2,
+                w: 2,
+                h: 2,
+            },
+        ],
+    };
+    assert_eq!(SpriteSheet::decode(&good.encode().unwrap()).unwrap(), good);
+    assert_eq!(good.get("b").unwrap().x, 2);
+    assert!(good.get("c").is_none());
+    let bad = |f: &dyn Fn(&mut SpriteSheet)| {
+        let mut s = good.clone();
+        f(&mut s);
+        s.encode().unwrap_err().code
+    };
+    assert_eq!(bad(&|s| s.sprites.reverse()), "sprites.name");
+    assert_eq!(
+        bad(&|s| s.sprites[0].name = "bad name".into()),
+        "sprites.name"
+    );
+    assert_eq!(bad(&|s| s.sprites[1].w = 3), "sprites.rect");
+    assert_eq!(bad(&|s| s.pixels[0] = 2), "sprites.palette");
+    assert_eq!(bad(&|s| s.palette.clear()), "sprites.palette");
 }

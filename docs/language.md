@@ -104,6 +104,8 @@ let moved = world.move(id, Point3{x: 1.0, y: 0.0, z: 0.0})
 | `entityId(key)`、`linkId(key)` | 身份；不检查对象是否存在 |
 | `get(id)` / `require(id)`、`getLink(id)` / `requireLink(id)` | `Option[...]` / 对象，后者在缺失时属于执行故障 |
 | `neighbors(id, radius)`、`outgoing(id)`、`incoming(id)`、`entities()`、`links()` | 数组 |
+
+`neighbors` 在实体较多时使用均匀网格索引：同一个快照上的第一次查询建立索引，之后的查询只检查附近的格子。结果仍然按插入顺序返回，与逐个比较完全一致；移动、插入或删除实体会让索引失效。
 | `size()`、`linkCount()` | `int` |
 
 `Point3 - Point3` 得到 `Vec3`，`Point3 ± Vec3` 得到 `Point3`，`Vec3` 可以与 `Vec3` 加减，也可以乘除 `float64`。`p.distance(q)`、`v.dot(w)`、`v.length()`、`v.normalized()`。
@@ -174,7 +176,8 @@ view 的第一个参数是某个 flow 的 `State`，可选的第二个参数是�
 实现：`crates/pxr`。参考光栅化器把 Scene 画成 640×640 的图像，用于卡带封面、`pixel render` 和快照测试。它的输出在每台机器上逐字节相同：只用 IEEE 基本运算、正确舍入的 `sqrt` 和纯 Rust 的 libm，单线程，按固定顺序绘制。
 
 - **相机**：`Top(center, height)` 是俯视正交相机，世界 X 向右、Z 向下，`height` 是画面纵向能看到的世界长度。`Orbit(target, distance, yaw, pitch)` 是环绕透视相机，角度以度为单位：yaw 0 时从 +Z 方向看向目标，pitch 为正时从上方俯视；纵向视场角为 50°。
-- **形状**：`Dot` 是圆；`Capsule` 沿 `heading` 在屏幕上的投影方向伸展，没有 `heading` 时水平放置；`Line` 连接 `at` 与 `to`；`Box` 绘制 8 个角投影后的凸包；`Glyph` 以世界尺寸绘制点阵文字。`Sprite` 目前画成圆，因为 `SPRT` 分段还没有为精灵命名。
+- **形状**：`Dot` 是圆；`Capsule` 沿 `heading` 在屏幕上的投影方向伸展，没有 `heading` 时水平放置；`Line` 连接 `at` 与 `to`；`Box` 绘制 8 个角投影后的凸包；`Glyph` 以世界尺寸绘制点阵文字。`Sprite(name, scale)` 绘制卡带精灵图中同名的矩形：`scale` 是每个像素对应的世界长度，按最近邻采样保持像素画的硬边；有 `heading` 时，精灵的 +X 方向转向运动方向。名字不存在时画一个洋红色方块，让错误一眼可见。
+- **文字**：标题行、Label 和 Glyph 使用内嵌的 GNU Unifont 点阵字体（16 像素高，半角 8 宽、全角 16 宽），覆盖 Unicode 基本平面，包括中日韩文字。Label 默认 16 像素，正好是字体的原生尺寸。
 - **样式**：`opacity` 是不透明度；`stroke` 在边缘内侧画 1.5 像素的描边；`glow` 在形状外围叠加一圈光晕，范围随形状大小增长。
 - **顺序**：远处的先画，近处的后画；距离相同时按 `key` 的字典序。所以 marks 数组的排列顺序不影响结果。
 - **限制**：Mark 最多 20000 个，Label 最多 64 个，文字最多 256 个字符，整个场景最多处理 4 亿个采样点。超出限制会报错，不会卡死。`Effect` 只在实时播放器中呈现，参考光栅化器不绘制。

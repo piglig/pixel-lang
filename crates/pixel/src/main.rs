@@ -4,9 +4,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod sprites;
 mod watch;
 
-use pxc::{Archive, Cartridge, Copy, Cover, Kind, Manifest, SectionInfo, SpriteSheet};
+use pxc::{Archive, Cartridge, Copy, Cover, Kind, Manifest, SectionInfo};
 
 const USAGE: &str = "\
 usage:
@@ -27,11 +28,11 @@ project layout:
   cartridge.json   manifest
   src/**.pxl       sources (comments and formatting are kept)
   input/**         read-only data files (optional)
-  sprites.pxs      sprite sheet (optional)
+  sprites.png      sprite sheet, up to 256x256 and 256 colours (optional)
+  sprites.json     names its sprites: {\"fish\": [x, y, w, h]}
   replay.bin       replay (optional)";
 
 const MANIFEST_FILE: &str = "cartridge.json";
-const SPRITES_FILE: &str = "sprites.pxs";
 const REPLAY_FILE: &str = "replay.bin";
 
 fn main() -> ExitCode {
@@ -171,9 +172,7 @@ fn load_project(project: &Path) -> Result<Cartridge, Failure> {
     if input_dir.exists() {
         cart.inputs = collect(&input_dir, false)?;
     }
-    if let Some(bytes) = read_optional(&project.join(SPRITES_FILE))? {
-        cart.sprites = Some(SpriteSheet::decode(&bytes)?);
-    }
+    cart.sprites = sprites::read(project).map_err(Failure::Other)?;
     cart.replay = read_optional(&project.join(REPLAY_FILE))?;
     Ok(cart)
 }
@@ -466,7 +465,9 @@ fn unpack(file: &Path, out: &Path) -> Result<ExitCode, Failure> {
         }
     }
     if let Some(s) = &cart.sprites {
-        write_new(&out.join(SPRITES_FILE), &s.encode()?)?;
+        let (image, names) = sprites::write(s).map_err(Failure::Other)?;
+        write_new(&out.join(sprites::IMAGE), &image)?;
+        write_new(&out.join(sprites::NAMES), names.as_bytes())?;
     }
     if let Some(r) = &cart.replay {
         write_new(&out.join(REPLAY_FILE), r)?;

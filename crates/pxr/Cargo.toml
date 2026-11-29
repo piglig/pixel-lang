@@ -6,10 +6,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-font8x8 = { version = "0.3", default-features = false, features = ["unicode"] }
+flate2 = "1"
 libm = "0.2"
 pxvm = { path = "../pxvm" }
 
 [dev-dependencies]
 png = "0.17"
 sha2 = "0.10"
+unifont = "1.1"

@@ -31,4 +31,5 @@ fn main() {
     };
     bench("2000 fish x 100 ticks, move", &pond(2000), 100);
     bench("300 fish x 10 ticks, neighbors", "record Fish { v: Vec3 }\nfn Make(n: int) -> Space[Fish, bool] {\n var r = Rng(1)\n var s = Space::[Fish, bool]()\n for i in range(0, n) { s = s.insert(\"f\" + string(i), Point3{x: r.float() * 100.0, y: 0.0, z: r.float() * 100.0}, Fish{v: Vec3{x: 0.0, y: 0.0, z: 0.0}}) }\n return s\n}\nflow B() step() -> int {\n state pond = Make(300)\n var total = 0\n for f in pond.entities() { total += len(pond.neighbors(f.id, 10.0)) }\n output total\n}", 10);
+    bench("3000 fish x 3 ticks, neighbors", &"record Fish { v: Vec3 }\nfn Make(n: int) -> Space[Fish, bool] {\n var r = Rng(1)\n var s = Space::[Fish, bool]()\n for i in range(0, n) { s = s.insert(\"f\" + string(i), Point3{x: r.float() * 100.0, y: 0.0, z: r.float() * 100.0}, Fish{v: Vec3{x: 0.0, y: 0.0, z: 0.0}}) }\n return s\n}\nflow B() step() -> int {\n state pond = Make(300)\n var total = 0\n for f in pond.entities() { total += len(pond.neighbors(f.id, 10.0)) }\n output total\n}".replace("Make(300)", "Make(3000)").replace("100.0", "300.0"), 3);
 }

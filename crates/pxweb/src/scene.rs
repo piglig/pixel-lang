@@ -58,7 +58,11 @@ pub fn pack(scene: &pxr::Scene) -> (Vec<u32>, String) {
             Shape::Box(s) => (1, [s.x, s.y, s.z, 0.0]),
             Shape::Capsule(r, l) => (2, [*r, *l, 0.0, 0.0]),
             Shape::Line(to, width) => (3, [to.x, to.y, to.z, *width]),
-            Shape::Sprite(_, s) => (4, [*s, 0.0, 0.0, 0.0]),
+            Shape::Sprite(name, s) => {
+                text = texts.len() as u32;
+                texts.push(name.clone());
+                (4, [*s, 0.0, 0.0, 0.0])
+            }
             Shape::Glyph(t, s) => {
                 text = texts.len() as u32;
                 texts.push(t.clone());

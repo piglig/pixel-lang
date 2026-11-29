@@ -504,7 +504,7 @@ fn tidepool_is_deterministic_and_draws_every_fish() {
     let (outs, scene) = render();
     assert!(outs.iter().all(|o| o == "24"));
     assert_eq!(scene.matches("Mark{").count(), 24);
-    assert!(scene.contains("labels: [Label{text: \"fish 24\", corner: TopLeft, size: 14}]"));
+    assert!(scene.contains("labels: [Label{text: \"fish 24\", corner: TopLeft, size: 16}]"));
     assert_eq!(
         render(),
         (outs, scene),
@@ -585,4 +585,12 @@ fn state_digests_are_stable_and_sensitive() {
         pxvm::value::digest(&pxvm::Value::Float(0.0)),
         pxvm::value::digest(&pxvm::Value::Float(-0.0))
     );
+}
+
+#[test]
+fn indexed_neighbors_match_a_plain_scan() {
+    // Enough entities to use the grid; compare with brute force on the same positions,
+    // including points exactly on the radius and far-away outliers.
+    let src = "fn Make() -> Space[int, bool] {\n var r = Rng(3)\n var s = Space::[int, bool]()\n for i in range(0, 400) {\n  s = s.insert(string(i), Point3{x: float64(r.int(0, 40)), y: float64(r.int(0, 3)), z: float64(r.int(0, 40))}, i)\n }\n s = s.insert(\"far\", Point3{x: 1e300, y: -1e300, z: 1e300}, -1)\n return s\n}\nfn Brute(s: Space[int, bool], id: EntityId, radius: float64) -> [int] {\n let at = s.require(id).position\n var out: [int] = []\n for e in s.entities() {\n  if e.id != id && e.position.distance(at) <= radius { out.append(e.payload) }\n }\n return out\n}\nfn Check() -> int {\n let s = Make()\n var checked = 0\n for e in s.entities() {\n  for radius in [0.0, 1.0, 2.5, 7.0, 3.0] {\n   let fast = s.neighbors(e.id, radius)\n   var ids: [int] = []\n   for n in fast { ids.append(n.payload) }\n   assert(ids == Brute(s, e.id, radius), \"mismatch\")\n   checked += 1\n  }\n }\n return checked\n}";
+    assert_eq!(run(src, "int", "Check()"), "2005");
 }

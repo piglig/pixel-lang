@@ -16,4 +16,5 @@ pxvm = { path = "../pxvm" }
 pxr = { path = "../pxr" }
 pxweb = { path = "../pxweb" }
 png = "0.17"
+serde_json = "1"
 getrandom = "0.2"

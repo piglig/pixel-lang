@@ -5,6 +5,11 @@ use pxr::*;
 use pxvm::value::P3;
 use sha2::{Digest, Sha256};
 
+/// Most tests draw without a sprite sheet.
+fn render(scene: &Scene) -> Result<Vec<u8>, String> {
+    pxr::render(scene, None)
+}
+
 const BG: [f32; 3] = [10.0, 20.0, 30.0];
 const RED: [f32; 3] = [255.0, 0.0, 0.0];
 
@@ -290,10 +295,79 @@ fn example_covers_are_bit_exact() {
     println!("tidepool {}\nelevator {}", hex(&pond), hex(&elevator));
     assert_eq!(
         hex(&pond),
-        "222f2d40c3e32b133507f8ef434acff0f614111ea0ad4664aaf58aea9d60de94"
+        "242755d2db1829d480cfc47ef3286f67831d8401de98d6f5a3561ef15f757fce"
     );
     assert_eq!(
         hex(&elevator),
-        "935621e25cf5d0129a9c538f7b63980da7b257896e1825444da04cee003eb002"
+        "072da437bb705c129d73cbae17940828e3d6edb73174f60262ba26001b6e64fc"
+    );
+}
+
+#[test]
+fn bundled_font_matches_unifont() {
+    let mut n = 0;
+    for (c, width, rows) in pxr::font::all() {
+        let expected = unifont::get_glyph(c).expect("bundled glyphs exist in Unifont");
+        match expected {
+            unifont::Glyph::Halfwidth(r) => {
+                assert_eq!(width, 8);
+                assert_eq!(rows, r.map(|b| (b as u16) << 8), "{c:?}");
+            }
+            unifont::Glyph::Fullwidth(r) => {
+                assert_eq!(width, 16);
+                assert_eq!(&rows, r, "{c:?}");
+            }
+        }
+        n += 1;
+    }
+    assert_eq!(n, unifont::enumerate_glyphs().count());
+    assert_eq!(pxr::font::glyph('潮').width, 16);
+    assert_eq!(pxr::font::glyph('A').width, 8);
+    assert_eq!(pxr::font::width("潮池 A"), 16 + 16 + 8 + 8);
+}
+
+#[test]
+fn sprites_draw_texels_turn_with_heading_and_flag_unknown_names() {
+    let red = [255, 0, 0, 255];
+    let clear = [0, 0, 0, 0];
+    let sheet = Sprites {
+        width: 2,
+        height: 1,
+        rgba: vec![red, clear],
+        rects: [("a".to_string(), (0, 0, 2, 1))].into_iter().collect(),
+    };
+    // 10 px per world unit; scale 1.0 makes each texel 10 px: 20 x 10 px in all.
+    let mut m = mark("s", p(0.0, 0.0, 0.0), Shape::Sprite("a".into(), 1.0), RED);
+    let img = pxr::render(&top(vec![m.clone()]), Some(&sheet)).unwrap();
+    assert_eq!(px(&img, 315, 320), [255, 0, 0], "left texel is red");
+    assert_eq!(
+        px(&img, 325, 320),
+        [10, 20, 30],
+        "right texel is transparent"
+    );
+    assert_eq!(px(&img, 315, 330), [10, 20, 30], "outside the sprite");
+    // Heading -x turns it half a turn: the red texel is now on the right.
+    m.heading = Some(p(-1.0, 0.0, 0.0));
+    let img = pxr::render(&top(vec![m]), Some(&sheet)).unwrap();
+    assert_eq!(px(&img, 325, 320), [255, 0, 0]);
+    assert_eq!(px(&img, 315, 320), [10, 20, 30]);
+    // Unknown names, or no sheet at all, show a magenta square.
+    let missing = mark(
+        "m",
+        p(0.0, 0.0, 0.0),
+        Shape::Sprite("nope".into(), 1.0),
+        RED,
+    );
+    assert_eq!(
+        px(
+            &pxr::render(&top(vec![missing.clone()]), Some(&sheet)).unwrap(),
+            320,
+            320
+        ),
+        [255, 0, 255]
+    );
+    assert_eq!(
+        px(&render(&top(vec![missing])).unwrap(), 320, 320),
+        [255, 0, 255]
     );
 }

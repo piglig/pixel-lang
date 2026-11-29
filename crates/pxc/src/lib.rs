@@ -18,7 +18,7 @@ pub use error::{Error, Result};
 pub use image::Cover;
 pub use manifest::{CoverSpec, Manifest};
 pub use payload::{Cartridge, Kind, SectionInfo};
-pub use sections::{Bytecode, Signature, SpriteSheet};
+pub use sections::{Bytecode, Signature, SpriteRect, SpriteSheet};
 
 /// Which stored copy a cartridge was loaded from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

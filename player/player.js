@@ -38,6 +38,12 @@ class Runtime {
   /// Sets the event for the current tick; returns it as the runtime printed it.
   sendEvent(text) { this.withBytes("send_event", new TextEncoder().encode(text)); return this.text(); }
   save() { this.call("save"); return this.out(); }
+  /// The sprite sheet as { width, height, rects, rgba }, or null when there is none.
+  spriteSheet() {
+    if (this.x.sprites() !== 0) return null;
+    const rgba = this.out();
+    return { ...JSON.parse(this.dec.decode(this.bytes(this.x.out2_ptr, this.x.out2_len))), rgba };
+  }
   scene(name = "scene", ...args) {
     this.call(name, ...args);
     const words = this.out();
@@ -165,11 +171,23 @@ void main(){
 const FS = `#version 300 es
 precision highp float;
 in vec2 px; flat in vec4 v_p0; flat in vec4 v_p1; flat in vec4 v_q0; flat in vec4 v_q1; flat in vec4 v_q2; flat in vec4 v_q3; flat in vec4 v_fill; flat in vec4 v_stroke;
+uniform sampler2D sprites;
 out vec4 color;
 float seg(vec2 p, vec2 a, vec2 b){ vec2 d=b-a; float l=dot(d,d); float t=l>0.0?clamp(dot(p-a,d)/l,0.0,1.0):0.0; return length(a+t*d-p); }
 vec2 pt(int i){ vec4 q = i<2?v_q0:(i<4?v_q1:(i<6?v_q2:v_q3)); return (i%2==0)?q.xy:q.zw; }
 void main(){
   float kind = v_p1.x; float d;
+  if (kind > 2.5) {
+    // A sprite: nearest texel of its rectangle, rotated so its +x follows the heading.
+    vec2 l = px - v_p0.xy; vec2 dir = v_q0.xy; vec2 perp = vec2(-dir.y, dir.x);
+    vec2 local = vec2(dot(l, dir), dot(l, perp));
+    if (abs(local.x) >= v_p0.z || abs(local.y) >= v_p0.w) discard;
+    vec2 t = min(floor((local + v_p0.zw) / (2.0 * v_p0.zw) * v_q1.zw), v_q1.zw - 1.0);
+    vec4 c = texelFetch(sprites, ivec2(v_q1.xy + t), 0);
+    float sa = c.a * v_fill.a;
+    color = vec4(c.rgb * sa, sa);
+    return;
+  }
   if (kind < 0.5) d = length(px - v_p0.xy) - v_p0.z;
   else if (kind < 1.5) d = seg(px, v_p0.xy, v_p0.zw) - v_p1.y;
   else {
@@ -213,6 +231,17 @@ class Renderer {
     const offsets = [0, 4, 8, 12, 16, 20, 24, 28, 32];
     offsets.forEach((o, k) => { gl.enableVertexAttribArray(k + 1); gl.vertexAttribPointer(k + 1, 4, gl.FLOAT, false, FLOATS * 4, o * 4); gl.vertexAttribDivisor(k + 1, 1); });
     this.data = new Float32Array(FLOATS * 1024);
+    this.texture = gl.createTexture();
+    this.setSprites(1, 1, new Uint8Array([255, 0, 255, 255]));
+  }
+  /// Uploads the sprite sheet: RGBA texels, drawn nearest-neighbour.
+  setSprites(w, h, rgba) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+    for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
+    for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
   }
   resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -229,6 +258,8 @@ class Renderer {
     gl.clearColor(bg[0], bg[1], bg[2], 1); gl.clear(gl.COLOR_BUFFER_BIT);
     if (!prims.length) return;
     gl.useProgram(this.prog); gl.bindVertexArray(this.vao);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    gl.uniform1i(gl.getUniformLocation(this.prog, "sprites"), 0);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.inst);
     gl.bufferData(gl.ARRAY_BUFFER, d.subarray(0, prims.length * FLOATS), gl.DYNAMIC_DRAW);
@@ -259,6 +290,21 @@ function prim(kind, geom, fill, opacity, stroke, glow) {
   a[10] = extent; a[11] = glow;
   a.set([fill[0], fill[1], fill[2], opacity], 28);
   if (stroke) a.set([stroke[0], stroke[1], stroke[2], opacity], 32);
+  return a;
+}
+
+/// A sprite instance: centre, half size in pixels, direction of its +x axis, texel rectangle.
+function spritePrim(cx, cy, hx, hy, dir, rect, opacity) {
+  const a = new Float32Array(FLOATS);
+  const perp = [-dir[1], dir[0]];
+  const xs = [], ys = [];
+  for (const [lx, ly] of [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]]) { xs.push(cx + dir[0] * lx + perp[0] * ly); ys.push(cy + dir[1] * lx + perp[1] * ly); }
+  a.set([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], 0);
+  a.set([cx, cy, hx, hy], 4);
+  a[8] = 3;
+  a.set([dir[0], dir[1], 0, 0], 12);
+  a.set(rect, 16);
+  a.set([1, 1, 1, opacity], 28);
   return a;
 }
 
@@ -314,6 +360,8 @@ class Player {
     for (const id of ["play", "stepbtn", "timeline"]) $(id).disabled = false;
     $("eventcard").hidden = this.info.stepParams.length === 0;
     $("linecard").hidden = false;
+    this.sheet = this.rt.spriteSheet();
+    if (this.sheet) this.gl.setSprites(this.sheet.width, this.sheet.height, this.sheet.rgba);
     this.buildEvents();
     this.files();
     if (this.info.view) { this.step(); this.prev = this.cur; }
@@ -581,7 +629,21 @@ class Player {
     const fill = tint ? tint.fill : m.fill, stroke = tint ? tint.stroke : m.stroke, glow = tint ? 0 : m.glow;
     const opacity = tint ? tint.opacity : m.opacity * alpha;
     const r = Math.max(0, m.p[0]) * s;
-    if (m.shape === 0 || m.shape === 4) out.push(prim(0, [p[0], p[1], r], fill, opacity, stroke, glow));
+    if (m.shape === 4 && !tint) {
+      const rect = this.sheet && this.sheet.rects[m.text];
+      if (!rect) {
+        // A name the sheet lacks: a magenta square, as in the reference renderer.
+        out.push(prim(2, [[p[0] - 6, p[1] - 6], [p[0] + 6, p[1] - 6], [p[0] + 6, p[1] + 6], [p[0] - 6, p[1] + 6]], [1, 0, 1], 1, [0.08, 0, 0.08], 0));
+        return out;
+      }
+      let dir = [1, 0];
+      if (m.heading) {
+        const tip = proj([m.at[0] + m.heading[0], m.at[1] + m.heading[1], m.at[2] + m.heading[2]]);
+        if (tip) { const dx = tip[0] - p[0], dy = tip[1] - p[1], l = Math.hypot(dx, dy); if (l > 1e-9) dir = [dx / l, dy / l]; }
+      }
+      const k = Math.max(0, m.p[0]) * s;
+      out.push(spritePrim(p[0], p[1], rect[2] * k / 2, rect[3] * k / 2, dir, rect, opacity));
+    } else if (m.shape === 0 || m.shape === 4) out.push(prim(0, [p[0], p[1], r], fill, opacity, stroke, glow));
     else if (m.shape === 2) {
       let dir = [1, 0];
       if (m.heading) {

@@ -202,7 +202,29 @@ pub fn render_view(program: &Rc<Program>, cart: &Cartridge, ticks: u64) -> Resul
     }
     let value = world.view(&m.entry, view).map_err(|f| f.render(program))?;
     let scene = pxr::read_scene(program, &value).map_err(|e| format!("view {view}: {e}"))?;
-    pxr::render(&scene).map_err(|e| format!("rendering view {view}: {e}"))
+    pxr::render(&scene, sprites(cart).as_ref()).map_err(|e| format!("rendering view {view}: {e}"))
+}
+
+/// The cartridge's sprite sheet as the renderer draws it.
+pub fn sprites(cart: &Cartridge) -> Option<pxr::Sprites> {
+    let s = cart.sprites.as_ref()?;
+    let mut rgba = Vec::with_capacity(s.pixels.len());
+    for y in 0..s.height {
+        for x in 0..s.width {
+            rgba.push(s.rgba(x, y));
+        }
+    }
+    let rects = s
+        .sprites
+        .iter()
+        .map(|r| (r.name.clone(), (r.x, r.y, r.w, r.h)))
+        .collect();
+    Some(pxr::Sprites {
+        width: s.width,
+        height: s.height,
+        rgba,
+        rects,
+    })
 }
 
 /// The cover: the view at the cover tick with no input, or the solid colour without a view.
