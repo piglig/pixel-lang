@@ -20,7 +20,7 @@ PixelLang 是确定性的空间模拟语言。写一个世界和它的规则，�
 | M3 参考光栅化器与封面 | 已完成：`crates/pxr`，`pixel pack` 生成封面，`pixel render`，`pixel verify` 复核封面 |
 | M4 播放器 | 已完成：`crates/pxweb`（WebAssembly 运行时）、`player/`（WebGL2）、`pixel play`、`--watch` 热重载 |
 | M5 事件、回放与分叉 | 已完成：事件字面量，带轨迹哈希的 `RPLY`，`pixel run --events/--record`，`pack` 与 `verify` 校验回放，播放器中的时间线、分叉与对比 |
-| M6 网页播放器与画廊 | 计划中 |
+| M6 画廊 | 已完成：`pixel gallery` 生成一个汇集多张卡带的页面，点击即可在页内播放，每张卡带都有自己的链接 |
 
 ## 试用容器
 
@@ -47,6 +47,8 @@ target/release/pixel play examples/tidepool
 `pixel play` 生成一个自包含的 HTML 文件（运行时、播放器和卡带都在里面）并打开它。把其他卡带 PNG 拖到页面上即可切换。空格键播放或暂停，右方向键前进一个 tick；时间线可以来回拖动，播放器会从检查点重放到目标位置。
 
 编写世界时，运行 `pixel play my-world --watch`：每次保存都会重新构建，已打开的页面会在同一个 tick、带着同样的事件重新载入。编译出错时，页面上显示诊断，上一个能用的版本继续运行。
+
+想一次分享多个世界，运行 `pixel gallery examples/tidepool examples/aquarium examples/ecosystem -o gallery.html`：生成一个页面，上面是一排卡带封面，点哪张就在同一页面里播放哪张。项目目录和打包好的卡带可以混用，`gallery.html#2` 直接打开第二张。
 
 ## 文档
 

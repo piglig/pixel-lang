@@ -802,6 +802,53 @@ async function main() {
   });
   if (PIXEL_CART && !PIXEL_CART.startsWith("%%")) open(b64(PIXEL_CART));
   if (PIXEL_WATCH === "1") watch(player);
+  const gallery = $("gallerydata").textContent.trim();
+  if (gallery && !gallery.startsWith("%%")) shelf(player, JSON.parse(gallery));
+}
+
+/// Gallery mode (`pixel gallery`): a shelf of cartridges; each opens in the player.
+function shelf(player, items) {
+  const main = document.querySelector("main");
+  const show = (on) => {
+    $("gallery").hidden = !on;
+    main.hidden = on;
+    $("back").hidden = on;
+    for (const id of ["author", "meta", "badge"]) $(id).hidden = on;
+    if (on) {
+      player.setPlaying(false);
+      $("title").textContent = "PixelLang gallery";
+      $("meta").textContent = "";
+    }
+  };
+  const box = $("shelf");
+  for (const item of items) {
+    const b = document.createElement("button");
+    b.className = "cart";
+    const img = document.createElement("img");
+    img.src = "data:image/png;base64," + item.cart;
+    img.alt = `${item.title} cartridge`;
+    const title = document.createElement("b");
+    title.textContent = item.title;
+    const by = document.createElement("span");
+    by.textContent = item.author;
+    b.append(img, title, by);
+    b.onclick = () => { location.hash = String(items.indexOf(item) + 1); };
+    b.play = () => {
+      show(false);
+      try { player.load(b64(item.cart)); } catch (e) { player.fault(e.message); }
+      player.setPlaying(true);
+      window.scrollTo(0, 0);
+    };
+    box.append(b);
+  }
+  $("back").onclick = () => { location.hash = ""; };
+  const route = () => {
+    const n = Number(location.hash.slice(1));
+    const pick = Number.isInteger(n) && n >= 1 && n <= items.length ? box.children[n - 1] : null;
+    if (pick) pick.play(); else show(true);
+  };
+  window.addEventListener("hashchange", route);
+  route();
 }
 
 /// Live mode (`pixel play --watch`): rebuild on every save, keep the place in time.

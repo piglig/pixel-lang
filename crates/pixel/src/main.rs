@@ -20,6 +20,7 @@ usage:
   pixel render <project-dir | cartridge.png> [--ticks N] -o <frame.png>   render the view to a PNG
   pixel play <project-dir | cartridge.png> [-o player.html] [--watch]
                    open the cartridge in the browser player; --watch reloads on every save
+  pixel gallery <project-dir | cartridge.png>... -o gallery.html   one page of cartridges to play
   pixel inspect <cartridge.png>
   pixel verify <cartridge.png>
   pixel keygen -o <key-file>
@@ -151,6 +152,7 @@ fn run(args: &[String]) -> Result<ExitCode, Failure> {
         "scene" => run_world(&one(&a)?, a.ticks, true, a.events.as_deref(), None),
         "render" => render_frame(&one(&a)?, a.ticks, &output(&a)?),
         "play" => play(&one(&a)?, a.output.as_deref(), a.watch),
+        "gallery" => gallery(&a.positional, &output(&a)?),
         "inspect" => inspect(&one(&a)?),
         "verify" => verify(&one(&a)?),
         "keygen" => keygen(&output(&a)?),
@@ -720,6 +722,7 @@ fn play(path: &Path, out: Option<&Path>, live: bool) -> Result<ExitCode, Failure
                 .replace("%%WASM%%", &wasm)
                 .replace("%%CART%%", "")
                 .replace("%%WATCH%%", "1")
+                .replace("%%GALLERY%%", "")
                 .replace("%%PLAYER%%", PLAYER_JS)
         };
         watch::serve(path.to_path_buf(), page, |url| {
@@ -746,6 +749,7 @@ fn play(path: &Path, out: Option<&Path>, live: bool) -> Result<ExitCode, Failure
         .replace("%%WASM%%", &base64(&wasm))
         .replace("%%CART%%", &base64(&png))
         .replace("%%WATCH%%", "0")
+        .replace("%%GALLERY%%", "")
         .replace("%%PLAYER%%", PLAYER_JS);
     let target = match out {
         Some(p) => p.to_path_buf(),
@@ -768,5 +772,54 @@ fn play(path: &Path, out: Option<&Path>, live: bool) -> Result<ExitCode, Failure
     if out.is_none() && !open_in_browser(target.as_os_str()) {
         println!("open it in a browser to play");
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// One self-contained page with a shelf of cartridges that play in place.
+fn gallery(paths: &[String], out: &Path) -> Result<ExitCode, Failure> {
+    if paths.is_empty() {
+        return Err(Failure::Usage(
+            "gallery needs at least one project or cartridge".into(),
+        ));
+    }
+    let mut items = Vec::new();
+    for p in paths {
+        let path = Path::new(p);
+        let (cart, png) = if path.is_dir() {
+            pack_bytes(path, None)?
+        } else {
+            let bytes = fs::read(path).map_err(io(path))?;
+            (pxc::load(&bytes)?.cartridge, bytes)
+        };
+        if cart.manifest.view.is_none() {
+            println!(
+                "note: {} has no view; it will show its output only",
+                cart.manifest.title
+            );
+        }
+        items.push(serde_json::json!({
+            "title": cart.manifest.title,
+            "author": cart.manifest.author,
+            "cart": base64(&png),
+        }));
+    }
+    // Inside a <script> element, "<" must not start a tag.
+    let data = serde_json::to_string(&items)
+        .map_err(|e| Failure::Other(e.to_string()))?
+        .replace('<', &format!("{}u003c", char::from(92u8)));
+    let html = PLAYER_HTML
+        .replace("%%WASM%%", &base64(&find_player_wasm()?))
+        .replace("%%CART%%", "")
+        .replace("%%WATCH%%", "0")
+        .replace("%%PLAYER%%", PLAYER_JS)
+        // Last, so text inside titles is never taken for a placeholder.
+        .replace("%%GALLERY%%", &data);
+    write_new(out, html.as_bytes())?;
+    println!(
+        "gallery of {} cartridge(s) written to {} ({} KB)",
+        items.len(),
+        out.display(),
+        html.len() / 1024
+    );
     Ok(ExitCode::SUCCESS)
 }

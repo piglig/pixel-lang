@@ -1,0 +1,11 @@
+{
+  "title": "Grazers and hunters",
+  "author": "PixelLang examples",
+  "entry": "main.pxl",
+  "language": "0.2",
+  "seed": 11,
+  "tickRate": 20,
+  "flow": "Pool",
+  "view": "PoolView",
+  "cover": { "tick": 400, "color": "#04141a" }
+}

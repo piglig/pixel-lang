@@ -61,17 +61,33 @@ input[type=text],input:not([type]),.ev input{min-height:34px;padding:0 8px;borde
 .row{display:flex;gap:6px;margin-top:8px}
 .row>*{flex:1}
 #badge{font:12px ui-monospace,Consolas,monospace;color:#1a1205;background:var(--accent);border-radius:999px;padding:1px 8px}
+#back{min-height:34px;padding:0 12px;font-size:14px}
+main[hidden]{display:none}
+#gallery{padding:8px 20px 28px}
+#gallery p{color:var(--mute);margin:0 0 18px;max-width:62ch}
+#shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:22px}
+.cart{display:flex;flex-direction:column;align-items:stretch;gap:10px;padding:12px;min-height:0;border-radius:12px;background:var(--panel);border:1px solid var(--line);text-align:left;transition:transform .15s,border-color .15s}
+.cart:hover{transform:translateY(-3px);border-color:var(--accent)}
+.cart img{width:100%;border-radius:4px;image-rendering:pixelated;box-shadow:0 10px 30px -12px #000}
+.cart b{font-size:15px}
+.cart span{color:var(--mute);font-size:13px}
+@media(prefers-reduced-motion:reduce){.cart{transition:none}.cart:hover{transform:none}}
 @media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}pre{max-height:320px}}
 @media(prefers-reduced-motion:reduce){#stage{box-shadow:0 0 0 1px var(--line)}}
 </style>
 </head>
 <body>
 <header>
+  <button id="back" hidden>← Gallery</button>
   <h1 id="title">PixelLang Player</h1>
   <span id="author"></span>
   <span id="badge" hidden></span>
   <span id="meta"></span>
 </header>
+<section id="gallery" hidden>
+  <p id="blurb">Each cartridge is a PNG: the picture on top is what its program draws, and the strip underneath is the program. Pick one to play it here.</p>
+  <div id="shelf"></div>
+</section>
 <main>
   <section>
     <div id="stage">
@@ -122,6 +138,7 @@ input[type=text],input:not([type]),.ev input{min-height:34px;padding:0 8px;borde
     </div>
   </aside>
 </main>
+<script type="application/json" id="gallerydata">%%GALLERY%%</script>
 <script>const PIXEL_WASM = "%%WASM%%"; const PIXEL_CART = "%%CART%%"; const PIXEL_WATCH = "%%WATCH%%";</script>
 <script>%%PLAYER%%</script>
 </body>

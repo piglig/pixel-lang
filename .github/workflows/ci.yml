@@ -42,3 +42,4 @@ jobs:
       # A replay recorded in WebAssembly must verify natively, hash for hash.
       - run: target/debug/pixel verify saved.png
       - run: target/debug/pixel play pond.png -o player.html
+      - run: target/debug/pixel gallery examples/ecosystem aquarium.png elevator.png -o gallery.html

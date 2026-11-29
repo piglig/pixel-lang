@@ -52,6 +52,7 @@ fn examples_check() {
         ("routes", "Routes", None),
         ("tidepool", "Pond", Some("PondView")),
         ("aquarium", "Aquarium", Some("AquariumView")),
+        ("ecosystem", "Pool", Some("PoolView")),
     ] {
         let c = pxl::check(&example(name));
         assert!(c.ok(), "{name}:\n{}", c.report());

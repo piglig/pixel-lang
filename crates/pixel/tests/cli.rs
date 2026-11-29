@@ -313,3 +313,44 @@ fn sprites_round_trip_through_pack_and_unpack() {
     assert!(!ok);
     assert!(text.contains("does not fit inside the sheet"), "{text}");
 }
+
+#[test]
+fn gallery_holds_projects_and_cartridges() {
+    let dir = scratch("gallery");
+    let wasm = dir.join("player.wasm");
+    std::fs::write(&wasm, b"stand-in").unwrap();
+    let cart = dir.join("elevator.png");
+    let (ok, text) = pixel(&["pack", &example("elevator"), "-o", cart.to_str().unwrap()]);
+    assert!(ok, "{text}");
+    let page = dir.join("gallery.html");
+    let out = Command::new(env!("CARGO_BIN_EXE_pixel"))
+        .args(["gallery", &example("tidepool"), cart.to_str().unwrap()])
+        .args(["-o", page.to_str().unwrap()])
+        .env("PIXEL_WASM", &wasm)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let html = std::fs::read_to_string(&page).unwrap();
+    let start = html.find("id=\"gallerydata\">").unwrap() + "id=\"gallerydata\">".len();
+    let json = &html[start..start + html[start..].find("</script>").unwrap()];
+    let items: serde_json::Value = serde_json::from_str(json).unwrap();
+    assert_eq!(items[0]["title"], "Tide pool");
+    assert_eq!(items[1]["title"], "Elevator");
+    for slot in [
+        "%%WASM%%",
+        "%%CART%%",
+        "%%WATCH%%\"",
+        "%%GALLERY%%<",
+        "%%PLAYER%%",
+    ] {
+        assert!(!html.contains(slot), "{slot} was left in the page");
+    }
+
+    let (ok, text) = pixel(&["gallery", "-o", dir.join("empty.html").to_str().unwrap()]);
+    assert!(!ok);
+    assert!(text.contains("at least one"), "{text}");
+}
