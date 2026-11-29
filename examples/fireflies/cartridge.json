@@ -7,5 +7,5 @@
   "tickRate": 20,
   "flow": "Meadow",
   "view": "MeadowView",
-  "cover": { "tick": 550, "color": "#0b1020" }
+  "cover": { "tick": 553, "color": "#0b1020" }
 }

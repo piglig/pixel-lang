@@ -173,11 +173,10 @@ fn Somewhere() -> Point3 {
     return Point3{x: random(-Edge, Edge), z: random(-Edge, Edge)}
 }
 
-fn Hatch(meadow: Space[Fly, bool], count: int) -> Space[Fly, bool] {
+fn Hatch(meadow: Space[Fly, bool], count: int, prefix: string) -> Space[Fly, bool] {
     var out = meadow
-    for _i in range(0, count) {
-        let key = "fly-" + string(out.size())
-        out = out.insert(key, Somewhere(), Fly{phase: random(0.0, 1.0), drift: Vec3{}})
+    for i in range(0, count) {
+        out = out.insert(prefix + string(i), Somewhere(), Fly{phase: random(0.0, 1.0), drift: Vec3{}})
     }
     return out
 }
@@ -192,7 +191,7 @@ fn Wander(at: Point3, drift: Vec3) -> Vec3 {
 
 // The output is how many fireflies flash on this tick.
 export flow Meadow() -> int {
-    state meadow = Hatch(Space(), 60)
+    state meadow = Hatch(Space(), 60, "fly-")
     let before = meadow
     var flashes = 0
     for fly in before.entities() {
@@ -231,7 +230,7 @@ export view MeadowView(s: Meadow.State, flashes: Meadow.Output) -> v.Scene = v.S
 
 - **为什么要 `let before = meadow`**：所有萤火虫都应该看到同一个"上一刻"。如果在循环里直接读 `meadow`，先更新的萤火虫会影响后更新的，结果取决于遍历顺序。先留一份旧快照，读旧的、写新的。值语义让这份快照几乎没有代价：写入时才复制。
 - `before.neighbors(fly.id, Sight)` 返回半径内的其他实体，按插入顺序排列。实体多的时候它会自动用网格索引。
-- `Hatch` 现在接收一个已有的 Space，下一步还要用它往草地里加萤火虫。`for _i in ...` 里的下划线表示这个变量用不到。
+- `Hatch` 现在接收一个已有的 Space 和 key 的前缀，下一步还要用它往草地里加萤火虫。
 - `if` 也可以当值用：`let style = if 条件 { 甲 } else { 乙 }`。这时 `else` 必须写，每个分支是一个表达式。
 - 状态在本步里可以随便改。如果某一步出了故障（整数溢出、下标越界、`assert` 失败……），这一步的所有修改连同抽过的随机数一起作废，世界停在上一刻，播放器会显示出错的源码位置。
 
@@ -245,9 +244,9 @@ flow 的参数就是外界传进来的**事件**。没有事件的 tick，`Optio
 enum Event { Release(count: int) }
 
 export flow Meadow(event: Option[Event]) -> int {
-    state meadow = Hatch(Space(), 60)
+    state meadow = Hatch(Space(), 60, "fly-")
     match event {
-        .Some(.Release(count)) => { meadow = Hatch(meadow, count) },
+        .Some(.Release(count)) => { meadow = Hatch(meadow, count, "fly-" + string(tick) + "-") },
         .None => {}
     }
     let before = meadow
@@ -256,6 +255,8 @@ export flow Meadow(event: Option[Event]) -> int {
 ```
 
 `state` 必须写在最前面；它的初始值看不到 `event`，因为初始化发生在第一个事件之前。
+
+新萤火虫的 key 带上了 tick：`fly-200-0`、`fly-200-1`……key 是一个实体的身份。播放器比较两条时间线时，按 key 找"同一只"萤火虫；如果 key 只按数量编号，两条时间线里的 `fly-60` 可能是不同时刻放进来的两只。
 
 播放器会根据参数类型自动生成事件面板：现在页面上有一个 `Release` 按钮，旁边是填数量的输入框。点一下，新来的萤火虫带着随机的节奏落进草地，又慢慢被同步。
 

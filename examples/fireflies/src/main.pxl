@@ -18,11 +18,10 @@ fn Somewhere() -> Point3 {
     return Point3{x: random(-Edge, Edge), z: random(-Edge, Edge)}
 }
 
-fn Hatch(meadow: Space[Fly, bool], count: int) -> Space[Fly, bool] {
+fn Hatch(meadow: Space[Fly, bool], count: int, prefix: string) -> Space[Fly, bool] {
     var out = meadow
-    for _i in range(0, count) {
-        let key = "fly-" + string(out.size())
-        out = out.insert(key, Somewhere(), Fly{phase: random(0.0, 1.0), drift: Vec3{}})
+    for i in range(0, count) {
+        out = out.insert(prefix + string(i), Somewhere(), Fly{phase: random(0.0, 1.0), drift: Vec3{}})
     }
     return out
 }
@@ -37,9 +36,9 @@ fn Wander(at: Point3, drift: Vec3) -> Vec3 {
 
 // The output is how many fireflies flash on this tick.
 export flow Meadow(event: Option[Event]) -> int {
-    state meadow = Hatch(Space(), 60)
+    state meadow = Hatch(Space(), 60, "fly-")
     match event {
-        .Some(.Release(count)) => { meadow = Hatch(meadow, count) },
+        .Some(.Release(count)) => { meadow = Hatch(meadow, count, "fly-" + string(tick) + "-") },
         .None => {}
     }
     let before = meadow

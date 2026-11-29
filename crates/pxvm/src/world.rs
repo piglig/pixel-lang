@@ -16,7 +16,6 @@ pub struct Snapshot {
     state: Value,
     last_output: Option<Value>,
     tick: i64,
-    random: u64,
 }
 
 impl Snapshot {
@@ -31,8 +30,9 @@ pub struct World {
     state: Value,
     last_output: Option<Value>,
     tick: i64,
-    /// State of `random()`: part of the world, like the flow state.
-    random: u64,
+    /// The cartridge seed. Each tick draws from its own stream, derived from the seed and the
+    /// tick, so an event that draws extra numbers changes nothing in later ticks' draws.
+    seed: u64,
     inputs: BTreeMap<String, String>,
     log: Vec<String>,
     pub budget: u64,
@@ -57,20 +57,21 @@ impl World {
             state: Value::Unit,
             last_output: None,
             tick: 0,
-            random: seed,
+            seed,
             inputs,
             log: Vec::new(),
             budget: DEFAULT_BUDGET,
         };
-        world.state = world.run(meta.init, vec![], true)?;
+        world.state = world.run(meta.init, vec![], Some(stream(seed, -1)))?;
         Ok(world)
     }
 
-    /// Runs a function; `random` lets it draw from the world's random state.
-    fn run(&mut self, func: u32, args: Vec<Value>, random: bool) -> Result<Value, Fault> {
+    /// Runs a function; with a `random` stream it may draw random numbers, without one it may not.
+    fn run(&mut self, func: u32, args: Vec<Value>, random: Option<u64>) -> Result<Value, Fault> {
         let program = self.program.clone();
+        let mut random = random;
         let mut env = Env {
-            random: if random { Some(&mut self.random) } else { None },
+            random: random.as_mut(),
             tick: self.tick,
             inputs: &self.inputs,
             log: &mut self.log,
@@ -100,18 +101,12 @@ impl World {
         self.last_output.as_ref()
     }
 
-    /// The state of `random()`, which replays and forks carry along with the flow state.
-    pub fn random_state(&self) -> u64 {
-        self.random
-    }
-
     /// Everything needed to come back to this tick later: cheap, as values are shared.
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             state: self.state.clone(),
             last_output: self.last_output.clone(),
             tick: self.tick,
-            random: self.random,
         }
     }
 
@@ -120,7 +115,6 @@ impl World {
         self.state = s.state.clone();
         self.last_output = s.last_output.clone();
         self.tick = s.tick;
-        self.random = s.random;
         self.log.clear();
     }
 
@@ -144,14 +138,12 @@ impl World {
         call_args.extend(args);
         call_args.push(Value::Int(self.tick));
         let log_len = self.log.len();
-        let random = self.random;
-        let result = self.run(meta.step, call_args, true);
+        let result = self.run(meta.step, call_args, Some(stream(self.seed, self.tick)));
         let (state, output) = match result {
             Ok(Value::Tuple(t)) if t.len() == 2 => (t[0].clone(), t[1].clone()),
             Ok(_) => return Err(Fault::new("internal: step returned no state")),
             Err(f) => {
                 self.log.truncate(log_len);
-                self.random = random;
                 return Err(f);
             }
         };
@@ -195,9 +187,15 @@ impl World {
             }
         }
         let log_len = self.log.len();
-        let r = self.run(meta.func, args, false);
+        let r = self.run(meta.func, args, None);
         // Views draw; they never add to the record.
         self.log.truncate(log_len);
         r
     }
+}
+
+/// The start of the random stream for one tick (`-1` is the state initializers).
+fn stream(seed: u64, tick: i64) -> u64 {
+    let mut s = seed ^ (tick as u64).wrapping_mul(0xD1B5_4A32_D192_ED03);
+    crate::builtins::rng_next(&mut s)
 }

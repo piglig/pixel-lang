@@ -430,7 +430,7 @@ fn random_and_log_are_deterministic() {
 }
 
 #[test]
-fn random_state_travels_with_snapshots_and_faults() {
+fn random_draws_survive_snapshots_and_faults() {
     let src = "import \"std/view.pxl\" as v\nflow T(fail: Option[bool]) -> int {\n state drawn = randomInt(0, 1000)\n drawn = randomInt(0, 1000000)\n match fail { .Some(true) => { assert(false, \"asked to fail\") }, _ => {} }\n output drawn\n}\nview V(s: T.State) -> v.Scene = v.Scene{camera: .Top(Point3{x: random(0.0, 1.0)}, 10.0), background: v.Rgb(0, 0, 0), marks: []}";
     let idle = || vec![pxvm::Value::none()];
     let fail = || vec![pxvm::Value::some(pxvm::Value::Bool(true))];
@@ -745,7 +745,7 @@ fn Run() -> string {\n    var p = P{x: 1, f: 0.5, v: Vec3{x: 1.0, y: 2.0, z: 3.0
     let c = randomInt(0, randomInt(1, 10))\n    var out = Check(1, 2, 1.0) + Check(2, 2, -3.0) + Check(-1, 3, 0.0) + Check(5, 1, 9.0)\n    return out + \" \" + string(q.x) + string(p.x) + \" \" + string(p.f) + \" \" + string(p.v.x) + \",\" + string(p.v.y) + \" \" + string(a < 10) + string(c) + string(q.v.y)\n}";
     assert_eq!(
         run(decls, "string", "Run()"),
-        "\"AbcD1aBc2AbCD3abcD3 15 -1.25 2.0,9.0 true02.0\""
+        "\"AbcD1aBc2AbCD3abcD3 15 -1.25 2.0,9.0 true22.0\""
     );
 }
 
@@ -820,4 +820,34 @@ fn random_stays_in_its_range() {
         let f = w.step_idle().unwrap_err();
         assert!(f.message.contains("upper bound"), "{}", f.message);
     }
+}
+
+#[test]
+fn each_tick_draws_from_its_own_stream() {
+    // An event that draws extra numbers must not change what later ticks draw, so a fork
+    // differs from its source only where the event's effects reach.
+    let src = "flow T(extra: Option[int]) -> int {\n match extra { .Some(n) => { for _i in range(0, n) { let _x = random(0.0, 1.0) } }, .None => {} }\n output randomInt(0, 1000000)\n}";
+    let idle = || vec![pxvm::Value::none()];
+    let mut plain = world(src);
+    let mut forked = world(src);
+    let a: Vec<String> = (0..5)
+        .map(|_| {
+            let v = plain.step(idle()).unwrap();
+            plain.program().show(&v)
+        })
+        .collect();
+    let mut b = Vec::new();
+    for t in 0..5 {
+        let args = if t == 1 {
+            vec![pxvm::Value::some(pxvm::Value::Int(50))]
+        } else {
+            idle()
+        };
+        let v = forked.step(args).unwrap();
+        b.push(forked.program().show(&v));
+    }
+    assert_ne!(a[1], b[1], "the event's own tick draws differently");
+    assert_eq!((&a[..1], &a[2..]), (&b[..1], &b[2..]));
+    // Different ticks draw different numbers.
+    assert_ne!(a[0], a[2]);
 }
