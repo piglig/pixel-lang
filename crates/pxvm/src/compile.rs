@@ -256,6 +256,7 @@ impl<'a> Compiler<'a> {
             Op::BrCmpLL(c, a, b, _) => Op::BrCmpLL(c, a, b, target),
             Op::BrCmpLI(c, a, v, _) => Op::BrCmpLI(c, a, v, target),
             Op::ForNext(a, i, x, _) => Op::ForNext(a, i, x, target),
+            Op::BrTagL(s, tag, _) => Op::BrTagL(s, tag, target),
             other => other,
         };
     }
@@ -318,7 +319,8 @@ impl<'a> Compiler<'a> {
     }
 
     fn finish(&mut self, index: u32) {
-        let b = self.b.pop().expect("builder");
+        let mut b = self.b.pop().expect("builder");
+        thread_jumps(&mut b.code);
         let captures: Vec<u16> = b.captures.iter().map(|c| c.1).collect();
         self.funcs[index as usize] = Some(Function {
             name: b.name,
@@ -750,7 +752,10 @@ impl<'a> Compiler<'a> {
                 if let Some(p) = self.path(e) {
                     return self.path_value(p, span);
                 }
-                self.expr(base)?;
+                let local = self.plain_local(base)?;
+                if local.is_none() {
+                    self.expr(base)?;
+                }
                 let bt = self.ty(base);
                 let op = match (&bt, name.text.as_str()) {
                     (Ty::Adt(..), _) => Op::Field(
@@ -767,6 +772,13 @@ impl<'a> Compiler<'a> {
                     (_, "y") => Op::BuiltinField(BField::Y),
                     (_, "z") => Op::BuiltinField(BField::Z),
                     _ => return Err(format!("internal: field {}", name.text)),
+                };
+                // Reading a field of a local needs no copy of the whole value.
+                let op = match (local, op) {
+                    (Some(s), Op::Field(i)) => Op::LoadField(s, i),
+                    (Some(s), Op::BuiltinField(f)) => Op::LoadBField(s, f),
+                    (Some(_), _) => return Err("internal: field op".into()),
+                    (None, op) => op,
                 };
                 self.emit(op, span);
             }
@@ -1181,9 +1193,17 @@ impl<'a> Compiler<'a> {
     /// Leaves the match value on the stack for expressions; nothing for statements.
     fn match_(&mut self, subject: &Expr, arms: &[Arm], as_stmt: bool) -> CResult<()> {
         let st = self.ty(subject);
-        self.expr(subject)?;
-        let subj = self.new_slot()?;
-        self.emit(Op::Store(subj), subject.span);
+        // Arm tests run before any arm body and bindings copy, so a local subject is tested
+        // where it lives.
+        let subj = match self.plain_local(subject)? {
+            Some(s) => s,
+            None => {
+                self.expr(subject)?;
+                let s = self.new_slot()?;
+                self.emit(Op::Store(s), subject.span);
+                s
+            }
+        };
         let mut ends = Vec::new();
         for arm in arms {
             self.push_scope();
@@ -1261,8 +1281,7 @@ impl<'a> Compiler<'a> {
                     if matches!(item.kind, PatternKind::Wildcard) {
                         continue;
                     }
-                    self.emit(Op::Load(slot), span);
-                    self.emit(Op::TupleField(i as u16), span);
+                    self.emit(Op::LoadVariantField(slot, i as u16), span);
                     let s = self.new_slot()?;
                     self.emit(Op::Store(s), span);
                     self.pattern(item, s, t, fails)?;
@@ -1272,16 +1291,13 @@ impl<'a> Compiler<'a> {
                 let (_, tag) = self
                     .variant_of(ty, &name.text)
                     .ok_or("internal: pattern variant")?;
-                self.emit(Op::Load(slot), span);
-                self.emit(Op::TagIs(tag), span);
-                fails.push(self.emit(Op::JumpIfFalse(0), span));
+                fails.push(self.emit(Op::BrTagL(slot, tag, 0), span));
                 let tys = self.variant_fields(ty, tag);
                 for (i, (a, t)) in args.iter().zip(&tys).enumerate() {
                     if matches!(a.kind, PatternKind::Wildcard) {
                         continue;
                     }
-                    self.emit(Op::Load(slot), span);
-                    self.emit(Op::VariantField(i as u16), span);
+                    self.emit(Op::LoadVariantField(slot, i as u16), span);
                     let s = self.new_slot()?;
                     self.emit(Op::Store(s), span);
                     self.pattern(a, s, t, fails)?;
@@ -1753,5 +1769,57 @@ fn desc(ck: &Checker, ty: &Ty, gens: &[GenId]) -> TypeDesc {
         Ty::EntityId => TypeDesc::EntityId,
         Ty::LinkId => TypeDesc::LinkId,
         other => TypeDesc::Other(ck.decls.show(other)),
+    }
+}
+
+/// The jump target of an op, if it has one.
+fn target_of(op: &Op) -> Option<u32> {
+    match *op {
+        Op::Jump(t)
+        | Op::JumpIfFalse(t)
+        | Op::JumpIfTrue(t)
+        | Op::TryOr(t)
+        | Op::BrCmpLL(_, _, _, t)
+        | Op::BrCmpLI(_, _, _, t)
+        | Op::ForNext(_, _, _, t)
+        | Op::BrTagL(_, _, t) => Some(t),
+        _ => None,
+    }
+}
+
+fn with_target(op: Op, t: u32) -> Op {
+    match op {
+        Op::Jump(_) => Op::Jump(t),
+        Op::JumpIfFalse(_) => Op::JumpIfFalse(t),
+        Op::JumpIfTrue(_) => Op::JumpIfTrue(t),
+        Op::TryOr(_) => Op::TryOr(t),
+        Op::BrCmpLL(c, a, b, _) => Op::BrCmpLL(c, a, b, t),
+        Op::BrCmpLI(c, a, v, _) => Op::BrCmpLI(c, a, v, t),
+        Op::ForNext(a, i, x, _) => Op::ForNext(a, i, x, t),
+        Op::BrTagL(s, tag, _) => Op::BrTagL(s, tag, t),
+        other => other,
+    }
+}
+
+/// Jumps that land on a `Jump` go straight to its target, and a `Jump` that lands on
+/// `Return` returns. The budget is checked on backward `Jump`s only, so other ops are
+/// only redirected forwards.
+fn thread_jumps(code: &mut [Op]) {
+    for at in 0..code.len() {
+        let Some(mut t) = target_of(&code[at]) else {
+            continue;
+        };
+        let jump = matches!(code[at], Op::Jump(_));
+        for _ in 0..8 {
+            match code.get(t as usize) {
+                Some(Op::Jump(next)) if jump || *next as usize > at => t = *next,
+                _ => break,
+            }
+        }
+        code[at] = if jump && code.get(t as usize) == Some(&Op::Return) {
+            Op::Return
+        } else {
+            with_target(code[at], t)
+        };
     }
 }

@@ -545,8 +545,33 @@ impl<'p> Vm<'p> {
                     self.stack.push(v);
                 }
                 Op::BuiltinField(f) => {
-                    let v = builtin_field(self.pop(), f)?;
+                    let v = builtin_field(&self.pop(), f)?;
                     self.stack.push(v);
+                }
+                Op::LoadBField(s, f) => {
+                    let v = builtin_field(&self.stack[base + s as usize], f)?;
+                    self.stack.push(v);
+                }
+                Op::LoadField(s, i) => {
+                    let v = match &self.stack[base + s as usize] {
+                        Value::Record(r) => r.fields[i as usize].clone(),
+                        Value::Point(p) | Value::Vec(p) => Value::Float(component(p, i)),
+                        other => return Err(format!("internal: field of {}", other.kind())),
+                    };
+                    self.stack.push(v);
+                }
+                Op::LoadVariantField(s, i) => {
+                    let v = match &self.stack[base + s as usize] {
+                        Value::Variant(var) => var.fields[i as usize].clone(),
+                        Value::Tuple(t) => t[i as usize].clone(),
+                        other => return Err(format!("internal: payload of {}", other.kind())),
+                    };
+                    self.stack.push(v);
+                }
+                Op::BrTagL(s, tag, t) => {
+                    if self.stack[base + s as usize].tag() != Some(tag) {
+                        pc = t as usize;
+                    }
                 }
                 Op::Index => {
                     let key = self.pop();
@@ -611,10 +636,6 @@ impl<'p> Vm<'p> {
                         }
                         _ => return Err("internal: put index".into()),
                     }
-                }
-                Op::TagIs(tag) => {
-                    let v = self.pop();
-                    self.stack.push(Value::Bool(v.tag() == Some(tag)));
                 }
                 Op::MapKeyAt | Op::MapValueAt => {
                     let i = int(self.pop())?;
@@ -695,7 +716,7 @@ impl<'p> Vm<'p> {
     }
 }
 
-fn builtin_field(v: Value, f: BField) -> R<Value> {
+fn builtin_field(v: &Value, f: BField) -> R<Value> {
     Ok(match (v, f) {
         (Value::Entity(e), BField::Id) => Value::EntityId(e.id.clone()),
         (Value::Entity(e), BField::Position) => Value::Point(e.position),
@@ -704,7 +725,7 @@ fn builtin_field(v: Value, f: BField) -> R<Value> {
         (Value::Link(l), BField::Source) => Value::EntityId(l.source.clone()),
         (Value::Link(l), BField::Target) => Value::EntityId(l.target.clone()),
         (Value::Link(l), BField::Payload) => l.payload.clone(),
-        (Value::EntityId(k) | Value::LinkId(k), BField::Key) => Value::Str(k),
+        (Value::EntityId(k) | Value::LinkId(k), BField::Key) => Value::Str(k.clone()),
         (Value::Point(p) | Value::Vec(p), BField::X) => Value::Float(p.x),
         (Value::Point(p) | Value::Vec(p), BField::Y) => Value::Float(p.y),
         (Value::Point(p) | Value::Vec(p), BField::Z) => Value::Float(p.z),

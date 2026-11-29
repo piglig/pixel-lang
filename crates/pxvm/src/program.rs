@@ -198,7 +198,6 @@ pub enum Op {
     TakeIndex,
     /// `[container, key, child] -> [container]`; inserts into maps.
     PutIndex,
-    TagIs(u32),
     MapKeyAt,
     MapValueAt,
     /// Unwraps Some/Ok and jumps; leaves None/Err for the following Return.
@@ -213,6 +212,14 @@ pub enum Op {
     ForNext(u16, u16, u16, u32),
     /// Pops a value and appends it to the array in a local.
     AppendLocal(u16),
+    /// Field `i` of the record (or Point3/Vec3) in a local, without copying the record.
+    LoadField(u16, u16),
+    /// Payload field `i` of the variant (or tuple) in a local.
+    LoadVariantField(u16, u16),
+    /// A built-in field of the entity, link, id or point in a local.
+    LoadBField(u16, BField),
+    /// Jumps unless the value in a local has variant tag `tag` (fused `match` arm test).
+    BrTagL(u16, u32, u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

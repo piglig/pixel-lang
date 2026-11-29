@@ -651,3 +651,24 @@ fn Run() -> string {\n    let s = Make()\n    let before = s.entities()\n    var
         "\"a0.0=1 b1.0=2 | a0.0=1 b1.0=2 | a5.0=1 b1.0=9 | b1.0=9 | 3\""
     );
 }
+
+#[test]
+fn fused_field_and_match_ops_keep_value_semantics() {
+    let decls = "enum Shape { Dot(r: float64), Pair(a: int, b: int), Empty }\nrecord P { x: int, s: Shape }\n\
+fn Name(s: Shape) -> string = match s { .Dot(r) => \"dot\" + string(r), .Pair(a, b) => \"pair\" + string(a + b), .Empty => \"empty\" }\n\
+fn Run() -> string {\n    var s = Shape.Pair(1, 2)\n    var out = \"\"\n    match s {\n        .Pair(a, b) => { s = Shape.Empty; out = out + string(a) + string(b) + Name(s) },\n        _ => { out = out + \"wrong\" }\n    }\n    var p = P{x: 1, s: .Dot(0.5)}\n    let before = p.x\n    p.x = 7\n    p = p with {s: .Empty}\n    out = out + \" \" + string(before) + string(p.x) + Name(p.s)\n    match (p.s, p.x) { (.Empty, 7) => { out = out + \" tuple\" }, _ => { out = out + \" no\" } }\n    match Shape.Dot(2.0) { .Dot(r) if r > 1.0 => { out = out + \" guard\" }, _ => {} }\n    return out\n}";
+    assert_eq!(
+        run(decls, "string", "Run()"),
+        "\"12empty 17empty tuple guard\""
+    );
+}
+
+#[test]
+fn threaded_jumps_still_hit_the_budget() {
+    // `continue` from inside an `if` jumps to a jump back to the loop head.
+    let src = "fn Spin() -> int {\n    var i = 0\n    while true {\n        if i % 2 == 0 { i += 1\n continue }\n        i -= 1\n    }\n    return i\n}\nflow T() step() -> int {\n output Spin()\n}";
+    let program = Rc::new(pxvm::build(&files(src)).unwrap());
+    let mut w = World::new(program, "main.pxl", "T", 1, BTreeMap::new()).unwrap();
+    w.budget = 1_000_000;
+    assert!(w.step_idle().unwrap_err().message.contains("budget"));
+}
